@@ -1,0 +1,261 @@
+#cloud-config
+# API host boot (modules/web-host; ADR 5001). Stock Ubuntu 24.04 LTS arm64.
+# Only NON-SECRET configuration is written here. The release reads secret values from Secrets Manager at
+# runtime (through the egress proxy) using the ARNs in /etc/shrincs/api.env.
+apt:
+  proxy: ${jsonencode(proxy_url)}
+  primary:
+    - arches: [default]
+      uri: http://ports.ubuntu.com/ubuntu-ports
+  security:
+    - arches: [default]
+      uri: http://ports.ubuntu.com/ubuntu-ports
+# bootcmd runs before cloud-init's apt stage, on every boot:
+# 1. No sshd: Ubuntu 24.04 socket-activates it (ssh.socket), so both units are masked (03 §2.3 A; ADR 5071).
+# 2. No fwupd-refresh: its timer fails 24x/day and adds noise and memory pressure on this host; mask the timer and
+#    service before packages.
+# 3. Wait (bounded, 10 minutes) until the egress proxy gives a REAL allowed answer for every host the boot needs
+#    (apt mirror, Secrets Manager, SSM, S3 gateway). Squid's 403/407/5xx is NOT ready (ADR 5070; boot/wait-egress.sh).
+bootcmd:
+  - [sh, -c, "systemctl disable --now ssh.socket ssh.service; systemctl mask ssh.socket ssh.service; true"]
+  - [sh, -c, "systemctl disable --now fwupd-refresh.timer fwupd-refresh.service; systemctl mask fwupd-refresh.timer fwupd-refresh.service; true"]
+  #    bootcmd runs before write_files, so it installs the script itself (one copy in user data, 16 KiB limit).
+  - [sh, -c, "install -d -m 0755 /usr/local/sbin && printf '%s' \"$1\" > /usr/local/sbin/shrincs-wait-egress && chmod 0755 /usr/local/sbin/shrincs-wait-egress", install-wait-egress, ${jsonencode(wait_egress_script)}]
+  - ${jsonencode(concat(["/usr/local/sbin/shrincs-wait-egress", "--proxy", proxy_url], egress_targets))}
+package_update: true
+package_upgrade: false
+packages:
+%{ for name, version in packages ~}
+  - [${jsonencode(name)}, ${jsonencode(version)}]
+%{ endfor ~}
+write_files:
+  # Faster, bounded apt on first boot (session 4: the proxy's first boot took ~17 min, mostly apt). Index metadata
+  # only: no translations, AppStream (DEP-11) or command-not-found indexes, retries and a timeout per request.
+  # Package selection and the version pins are unchanged. Written before cloud-init's package step runs.
+  - path: /etc/apt/apt.conf.d/90shrincs-boot
+    owner: root:root
+    permissions: "0644"
+    content: |
+      Acquire::Languages "none";
+      Acquire::Retries "5";
+      Acquire::http::Timeout "30";
+      Acquire::IndexTargets::deb::DEP-11::DefaultEnabled "false";
+      Acquire::IndexTargets::deb::DEP-11-icons::DefaultEnabled "false";
+      Acquire::IndexTargets::deb::DEP-11-icons-hidpi::DefaultEnabled "false";
+      Acquire::IndexTargets::deb::CNF::DefaultEnabled "false";
+  # Every systemd service (including the release's units) inherits the proxy settings.
+  - path: /etc/systemd/system.conf.d/10-shrincs-proxy.conf
+    owner: root:root
+    permissions: "0644"
+    content: |
+      [Manager]
+      DefaultEnvironment="HTTPS_PROXY=${proxy_url}" "HTTP_PROXY=${proxy_url}" "https_proxy=${proxy_url}" "http_proxy=${proxy_url}" "NO_PROXY=${no_proxy}" "no_proxy=${no_proxy}"
+  # The SSM agent ships as a snap on Ubuntu; it reaches ssm/ssmmessages/ec2messages through the proxy.
+  - path: /etc/systemd/system/snap.amazon-ssm-agent.amazon-ssm-agent.service.d/10-shrincs-proxy.conf
+    owner: root:root
+    permissions: "0644"
+    content: |
+      [Service]
+      Environment="HTTPS_PROXY=${proxy_url}" "HTTP_PROXY=${proxy_url}" "https_proxy=${proxy_url}" "http_proxy=${proxy_url}" "NO_PROXY=${no_proxy}" "no_proxy=${no_proxy}"
+  # install.sh changes this to root:shrincs 0640 once it has created the service user.
+  - path: /etc/shrincs/api.env
+    owner: root:root
+    permissions: "0640"
+    content: ${jsonencode(api_env)}
+  - path: /usr/local/sbin/shrincs-install-release
+    owner: root:root
+    permissions: "0755"
+    content: ${jsonencode(install_script)}
+  # First-boot steps (ADR 5070). Non-secret. Re-runnable over SSM: sudo shrincs-first-boot <version> <sha256>.
+  - path: /etc/shrincs/boot.conf
+    owner: root:root
+    permissions: "0644"
+    content: ${jsonencode(boot_conf)}
+  - path: /usr/local/sbin/shrincs-first-boot
+    owner: root:root
+    permissions: "0755"
+    content: ${jsonencode(first_boot_script)}
+  - path: /usr/local/sbin/shrincs-ensure-packages
+    owner: root:root
+    permissions: "0755"
+    content: ${jsonencode(ensure_packages_script)}
+  - path: /usr/local/sbin/shrincs-check-no-ssh
+    owner: root:root
+    permissions: "0755"
+    content: ${jsonencode(check_no_ssh_script)}
+  # Journal ALERT marker shipper: follows _SYSTEMD_UNIT=shrincs-api.service across restarts and ships ONLY the
+  # sanitized marker strings watched by CloudWatch metric filters (ALERT api-worker-failed /
+  # ALERT api-shutdown-failed / ALERT content-sync-failed / ALERT bug-report-record-failed /
+  # ALERT auto-review-failed / ALERT auto-review-budget-exhausted) to CloudWatch Logs
+  # through the egress proxy, keeping all error details local (infra/host/README.md). Zero external packages required.
+  - path: /usr/local/sbin/shrincs-alert-shipper
+    owner: root:root
+    permissions: "0755"
+    content: |
+      #!/usr/bin/env python3
+      import datetime, hashlib, hmac, json, os, re, subprocess, sys, time, urllib.error, urllib.request
+
+      REGION = os.environ["AWS_REGION"]
+      LOG_GROUP = os.environ["LOG_GROUP_NAME"]
+      CURSOR_FILE = os.environ.get("CURSOR_FILE", "/var/lib/shrincs-alert-shipper/cursor")
+      ALERT_RE = re.compile(r"^ALERT (?P<marker>api-worker-failed|api-shutdown-failed|content-sync-failed|bug-report-record-failed|auto-review-failed|auto-review-budget-exhausted)(?:[ :]|$)")
+      DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+      def imds_get(path, token):
+          req = urllib.request.Request(f"http://169.254.169.254{path}", headers={"x-aws-ec2-metadata-token": token})
+          with DIRECT.open(req, timeout=5) as r:
+              return r.read().decode("utf-8").strip()
+
+      def imds_token():
+          req = urllib.request.Request(
+              "http://169.254.169.254/latest/api/token",
+              method="PUT",
+              headers={"x-aws-ec2-metadata-token-ttl-seconds": "300"},
+          )
+          with DIRECT.open(req, timeout=5) as r:
+              return r.read().decode("utf-8").strip()
+
+      def get_creds_and_id():
+          tok = imds_token()
+          iid = imds_get("/latest/meta-data/instance-id", tok)
+          role = imds_get("/latest/meta-data/iam/security-credentials/", tok).splitlines()[0].strip()
+          creds = json.loads(imds_get(f"/latest/meta-data/iam/security-credentials/{role}", tok))
+          return iid, creds["AccessKeyId"], creds["SecretAccessKey"], creds["Token"]
+
+      def sign_key(secret, datestamp, region, service):
+          k = ("AWS4" + secret).encode("utf-8")
+          for part in (datestamp, region, service, "aws4_request"):
+              k = hmac.new(k, part.encode("utf-8"), hashlib.sha256).digest()
+          return k
+
+      def cw_call(op, payload, creds):
+          ak, sk, st = creds
+          host = f"logs.{REGION}.amazonaws.com"
+          body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+          now = datetime.datetime.now(datetime.timezone.utc)
+          amz_date = now.strftime("%Y%m%dT%H%M%SZ")
+          date_stamp = now.strftime("%Y%m%d")
+          payload_hash = hashlib.sha256(body).hexdigest()
+          headers = {
+              "content-type": "application/x-amz-json-1.1",
+              "host": host,
+              "x-amz-date": amz_date,
+              "x-amz-security-token": st,
+              "x-amz-target": f"Logs_20140328.{op}",
+          }
+          signed_h = ";".join(sorted(headers))
+          canon_h = "".join(f"{k}:{headers[k]}\n" for k in sorted(headers))
+          creq = f"POST\n/\n\n{canon_h}\n{signed_h}\n{payload_hash}"
+          scope = f"{date_stamp}/{REGION}/logs/aws4_request"
+          sts = f"AWS4-HMAC-SHA256\n{amz_date}\n{scope}\n{hashlib.sha256(creq.encode()).hexdigest()}"
+          sig = hmac.new(sign_key(sk, date_stamp, REGION, "logs"), sts.encode(), hashlib.sha256).hexdigest()
+          headers["Authorization"] = f"AWS4-HMAC-SHA256 Credential={ak}/{scope}, SignedHeaders={signed_h}, Signature={sig}"
+          req = urllib.request.Request(f"https://{host}/", data=body, headers=headers, method="POST")
+          with urllib.request.urlopen(req, timeout=15) as r:
+              return json.loads(r.read().decode("utf-8") or "{}")
+
+      def ship_marker(marker):
+          iid, ak, sk, st = get_creds_and_id()
+          stream = f"journal-{iid}"
+          creds = (ak, sk, st)
+          try:
+              cw_call("CreateLogStream", {"logGroupName": LOG_GROUP, "logStreamName": stream}, creds)
+          except urllib.error.HTTPError as e:
+              if b"ResourceAlreadyExistsException" not in e.read():
+                  raise
+          cw_call("PutLogEvents", {
+              "logGroupName": LOG_GROUP,
+              "logStreamName": stream,
+              "logEvents": [{"timestamp": int(time.time() * 1000), "message": marker}],
+          }, creds)
+
+      def save_cursor(cursor):
+          if not cursor:
+              return
+          tmp = CURSOR_FILE + ".tmp"
+          with open(tmp, "w", encoding="utf-8") as f:
+              f.write(cursor)
+          os.replace(tmp, CURSOR_FILE)
+
+      def main():
+          cmd = ["journalctl", "-f", "--no-pager", "-o", "json", "_SYSTEMD_UNIT=shrincs-api.service"]
+          if os.path.exists(CURSOR_FILE):
+              saved = open(CURSOR_FILE, encoding="utf-8").read().strip()
+              if saved:
+                  cmd.extend(["--after-cursor", saved])
+              else:
+                  cmd.extend(["-n", "0"])
+          else:
+              cmd.extend(["-n", "0"])
+          proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True, bufsize=1)
+          assert proc.stdout is not None
+          last_saved = 0.0
+          for line in proc.stdout:
+              line = line.strip()
+              if not line:
+                  continue
+              try:
+                  entry = json.loads(line)
+              except json.JSONDecodeError:
+                  continue
+              cursor = entry.get("__CURSOR", "")
+              msg = entry.get("MESSAGE", "")
+              shipped = False
+              match = ALERT_RE.match(msg) if isinstance(msg, str) else None
+              if match:
+                  marker = f"ALERT {match.group('marker')}"
+                  for attempt in range(5):
+                      try:
+                          ship_marker(marker)
+                          shipped = True
+                          break
+                      except Exception as exc:
+                          print(f"shrincs-alert-shipper: send attempt {attempt + 1} failed: {exc}", file=sys.stderr, flush=True)
+                          time.sleep(min(30, 2 ** attempt))
+              now_mono = time.monotonic()
+              if shipped or now_mono - last_saved >= 30.0:
+                  save_cursor(cursor)
+                  last_saved = now_mono
+          sys.exit(proc.wait())
+
+      if __name__ == "__main__":
+          main()
+  - path: /etc/systemd/system/shrincs-alert-shipper.service
+    owner: root:root
+    permissions: "0644"
+    content: |
+      [Unit]
+      Description=Ship sanitized API host ALERT markers from journald to CloudWatch Logs
+      After=network-online.target
+      Wants=network-online.target
+
+      [Service]
+      Type=simple
+      DynamicUser=yes
+      SupplementaryGroups=systemd-journal
+      StateDirectory=shrincs-alert-shipper
+      Environment="AWS_REGION=${region}"
+      Environment="LOG_GROUP_NAME=${log_group_name}"
+      Environment="CURSOR_FILE=/var/lib/shrincs-alert-shipper/cursor"
+      ExecStart=/usr/local/sbin/shrincs-alert-shipper
+      Restart=always
+      RestartSec=5
+      MemoryMax=128M
+      NoNewPrivileges=yes
+      ProtectSystem=strict
+      ProtectHome=yes
+      PrivateTmp=yes
+      PrivateDevices=yes
+      CapabilityBoundingSet=
+      AmbientCapabilities=
+
+      [Install]
+      WantedBy=multi-user.target
+# One step list with a FAILED summary (boot/first-boot.sh): no sshd, wait-egress again, verify the pinned packages
+# (retrying apt), proxy environment for systemd and the SSM agent, then the release install. Every step runs.
+runcmd:
+  - [/usr/local/sbin/shrincs-first-boot, ${jsonencode(release_version)}, ${jsonencode(release_sha256)}]
+  # Re-assert the fwupd mask after packages in case an upgrade re-enabled the timer; then load unit changes.
+  - [sh, -c, "systemctl disable --now fwupd-refresh.timer fwupd-refresh.service; systemctl mask fwupd-refresh.timer fwupd-refresh.service; true"]
+  - [systemctl, daemon-reload]
+  - [systemctl, enable, --now, shrincs-alert-shipper.service]

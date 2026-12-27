@@ -1,6 +1,6 @@
 ---
 id: FND-287301
-kind: null-result
+kind: finding
 state: null-result
 baseline: R4
 created: "2026-12-27"

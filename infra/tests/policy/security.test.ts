@@ -85,10 +85,10 @@ describe("edge WAFv2 and security EventBridge feeds", () => {
     expect(waf?.body).toMatch(/CrossSiteScripting_BODY[\s\S]*?count\s*\{\s*\}/);
     expect(waf?.body).toMatch(/GenericRFI_BODY[\s\S]*?count\s*\{\s*\}/);
     expect(waf?.body).toMatch(
-      /name\s*=\s*"block-generic-lfi-body-non-markdown"[\s\S]*?priority\s*=\s*35[\s\S]*?awswaf:managed:aws:core-rule-set:GenericLFI_Body[\s\S]*?search_string\s*=\s*"POST"[\s\S]*?regex_string\s*=\s*"\^\/api\/v1\/\(\?:mcp\|reports\/\[a-z-\]\+\|questions\(\?:\/\(\?:batch\|draft\|precheck\)\)\?\|admin\/questions\/intake\/review\|leases\/LSE-\[0-9\]\+\/\(\?:notes\|release\)\)\$"/,
+      /name\s*=\s*"block-generic-lfi-body-non-markdown"[\s\S]*?priority\s*=\s*35[\s\S]*?awswaf:managed:aws:core-rule-set:GenericLFI_Body[\s\S]*?search_string\s*=\s*"POST"[\s\S]*?regex_string\s*=\s*"\^\/api\/v1\/\(\?:mcp\|reports\/\[a-z-\]\+\|questions\|leases\/LSE-\[0-9\]\+\/\(\?:notes\|release\)\)\$"/,
     );
     expect(waf?.body).toMatch(
-      /name\s*=\s*"block-xss-rfi-body-non-markdown"[\s\S]*?priority\s*=\s*36[\s\S]*?awswaf:managed:aws:core-rule-set:CrossSiteScripting_Body[\s\S]*?awswaf:managed:aws:core-rule-set:GenericRFI_Body[\s\S]*?search_string\s*=\s*"POST"[\s\S]*?regex_string\s*=\s*"\^\/api\/v1\/\(\?:mcp\|reports\/\[a-z-\]\+\|questions\(\?:\/\(\?:batch\|draft\|precheck\)\)\?\|admin\/questions\/intake\/review\|leases\/LSE-\[0-9\]\+\/\(\?:notes\|release\)\)\$"/,
+      /name\s*=\s*"block-xss-rfi-body-non-markdown"[\s\S]*?priority\s*=\s*36[\s\S]*?awswaf:managed:aws:core-rule-set:CrossSiteScripting_Body[\s\S]*?awswaf:managed:aws:core-rule-set:GenericRFI_Body[\s\S]*?search_string\s*=\s*"POST"[\s\S]*?regex_string\s*=\s*"\^\/api\/v1\/\(\?:mcp\|reports\/\[a-z-\]\+\|questions\|leases\/LSE-\[0-9\]\+\/\(\?:notes\|release\)\)\$"/,
     );
     expect(waf?.body).toMatch(/search_string\s*=\s*"\/auth\/"/);
     expect(waf?.body).toMatch(/search_string\s*=\s*"\/api\/"/);

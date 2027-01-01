@@ -1,6 +1,6 @@
 //! Who is in force on a date. Mirrors the lookups of checker/src/governance.ts.
 //! Not ported: `validateGovernance` and the bug-credit rules (part 3).
-use super::model::{BitcoinContributorEntry, GovernanceRoster, Implementer, PrizeClaimEntry, TierException, WhitelistedAskerEntry};
+use super::model::{GovernanceRoster, Implementer, PrizeClaimEntry, TierException};
 use crate::js::{self, Ms, utc_day};
 use regex::Regex;
 use serde_json::Value;
@@ -127,15 +127,4 @@ pub fn unclaimed_prize_claims(g: &GovernanceRoster, id: i64) -> Vec<&PrizeClaimE
     let mut out: Vec<&PrizeClaimEntry> = g.prize_claims.iter().filter(|e| e.id == id && e.status == "unclaimed").collect();
     out.sort_by_key(|e| (e.week, e.rank));
     out
-}
-
-/// Active curated whitelisted-asker entry for numeric GitHub `id` on `now` (`granted_at <= today < expires`, UTC dates).
-pub fn active_whitelisted_asker(g: &GovernanceRoster, id: i64, now: Ms) -> Option<&WhitelistedAskerEntry> {
-    let today = utc_day(now);
-    g.whitelisted_askers.iter().find(|e| e.id == id && e.granted_at <= today && today < e.expires)
-}
-
-/// Known Bitcoin Core ecosystem contributor snapshot entry for numeric GitHub `id`, if present.
-pub fn bitcoin_contributor_of(g: &GovernanceRoster, id: i64) -> Option<&BitcoinContributorEntry> {
-    g.bitcoin_contributors.iter().find(|e| e.id == id)
 }

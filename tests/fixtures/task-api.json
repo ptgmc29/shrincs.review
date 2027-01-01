@@ -1064,7 +1064,7 @@
         }
        },
        "rates": {
-        "version": "rates-15",
+        "version": "rates-14",
         "public_reads_per_minute": 120,
         "public_burst": 30,
         "contributor_mutations_per_minute": 30,
@@ -1120,28 +1120,7 @@
           "T0"
          ],
          "queue_per_person_per_day": 10,
-         "queue_max_pending": 500,
-         "pre_publication_quarantine": true
-        },
-        "question_intake": {
-         "enabled": true,
-         "require_human_approval": true,
-         "trusted_drafts_per_person_per_day": 250,
-         "trusted_draft_daily_cap_usd": 25,
-         "trusted_submissions_per_person_per_day": 250,
-         "trusted_max_pending": 2500,
-         "trusted_review_priority": 100,
-         "trusted_task_priority": 95,
-         "trusted_task_slots": 3,
-         "trusted_max_active_tasks_per_asker": 6,
-         "trusted_max_window_share": 0.2,
-         "community_submissions_per_person_per_day": 5,
-         "community_max_pending": 300,
-         "community_review_priority": 30,
-         "community_task_priority": 70,
-         "community_task_slots": 2,
-         "community_max_active_tasks_per_asker": 1,
-         "community_max_window_share": 0.05
+         "queue_max_pending": 500
         }
        },
        "leases": {

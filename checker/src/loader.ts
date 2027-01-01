@@ -290,8 +290,6 @@ export function governancePaths(root: string) {
     trusted_reporters: join(g, "trusted-reporters.yaml"),
     unranked: join(g, "unranked.yaml"),
     prize_claims: join(g, "prize-claims.yaml"),
-    whitelisted_askers: join(g, "whitelisted-askers.yaml"),
-    bitcoin_contributors: join(g, "bitcoin-contributors.yaml"),
   } satisfies Record<keyof GovernanceRoster, string>;
 }
 

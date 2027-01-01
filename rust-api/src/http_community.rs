@@ -162,10 +162,6 @@ const QUESTIONS_CACHE_MAX: usize = 256;
 #[derive(Default)]
 struct QuestionsCache(Mutex<HashMap<String, (i64, Arc<[u8]>)>>);
 
-pub fn invalidate_questions_cache(ctx: &Ctx) {
-    ctx.app.state.get(QuestionsCache::default).0.lock().clear();
-}
-
 fn questions_cache_key(
     id: Option<&str>,
     target: Option<&str>,

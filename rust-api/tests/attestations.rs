@@ -86,12 +86,12 @@ impl AttEnv {
 
 #[test]
 fn v27_migration_and_http_internal_ingestion_snapshot_and_audit_replay() {
-    assert_eq!(MIGRATIONS.len(), 33);
+    assert_eq!(MIGRATIONS.len(), 32);
     let env = AttEnv::new("quarantine");
     {
         let db = Db::hold(&env.db);
         let ver: i64 = db.count("SELECT version FROM schema_version", []).unwrap();
-        assert_eq!(ver, 33);
+        assert_eq!(ver, 32);
     }
 
     let hash = "a".repeat(64);

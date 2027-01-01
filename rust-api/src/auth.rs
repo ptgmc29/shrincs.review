@@ -48,9 +48,7 @@ pub struct Auth {
 
 pub const ACCESS_TTL: Ms = 24 * HOUR;
 pub const REFRESH_TTL: Ms = 30 * DAY;
-pub const ASK_TOKEN_TTL: Ms = 30 * DAY;
 pub const PATRON_BOT_CHANNEL: &str = "patron-bot";
-pub const ASK_ONLY_CHANNEL: &str = "ask-only";
 
 #[derive(Clone)]
 pub struct IssuedTokens {
@@ -167,41 +165,6 @@ pub fn check_origin_and_csrf(ctx: &Ctx, a: &Auth, origin: Option<&str>, csrf_tok
     match (csrf_token.filter(|t| !t.is_empty()), &a.session.csrf_hash) {
         (Some(t), Some(h)) if safe_equal(&sha256(t), h) => Ok(()),
         _ => fail(Category::Unauthenticated, "csrf-token-invalid"),
-    }
-}
-
-/// Enforce least-privilege endpoint scope on `channel = "ask-only"` (`shr_ask_...`) tokens.
-/// Ask-only tokens may read self/standing/session info, draft or submit questions (HTTP or MCP), and revoke sessions,
-/// and are refused on all worker lease, submission, profile, bug-report, and admin endpoints.
-pub fn check_channel_scope(a: &Auth, method: &str, path: &str) -> Res {
-    if a.session.channel != ASK_ONLY_CHANNEL {
-        return Ok(());
-    }
-    let allowed = match method {
-        "GET" | "HEAD" => matches!(
-            path,
-            "/api/v1/me"
-                | "/api/v1/me/questions"
-                | "/api/v1/me/stored-data"
-                | "/api/v1/questions/standing"
-                | "/api/v1/auth/sessions"
-                | "/auth/sessions"
-        ),
-        "POST" => matches!(
-            path,
-            "/api/v1/questions"
-                | "/api/v1/questions/batch"
-                | "/api/v1/questions/draft"
-                | "/api/v1/questions/precheck"
-                | "/api/v1/mcp"
-        ),
-        "DELETE" => path.starts_with("/api/v1/auth/sessions/") || path.starts_with("/auth/sessions/"),
-        _ => false,
-    };
-    if allowed {
-        Ok(())
-    } else {
-        fail(Category::NotEligible, "ask-only-token-scope")
     }
 }
 
@@ -607,88 +570,6 @@ pub fn sign_in(ctx: &Ctx, github_token: &str, channel: &str, request_id: &str, p
     sign_in_inner(ctx, github_token, channel, request_id, poll_hash, None)
 }
 
-/// Privacy-hardened browser sign-in for `/auth/github/login?intent=ask`:
-/// reads ONLY the 3-field `GET /user` response (`{ id, login, created_at }`) without querying the 365-day
-/// `contributionsCollection` GraphQL calendar, discards the GitHub token immediately, and skips `person.tier`
-/// calendar-input disclosure when the account already exists.
-pub fn sign_in_minimal(ctx: &Ctx, github_token: &str, channel: &str, request_id: &str) -> Res<Object> {
-    let now = ctx.now();
-    let viewer = github::fetch_viewer_minimal(ctx, github_token)?;
-    ctx.db.tx(|| {
-        let created = upsert_from_viewer(ctx, &viewer)?;
-        if require_person(ctx, viewer.database_id)?.suspended_reason.is_some_and(|r| !r.is_empty()) {
-            return fail(Category::Unauthenticated, "account-suspended");
-        }
-        let t = refresh_tier(ctx, viewer.database_id, None, request_id)?;
-        let role = if channel == "browser" && is_maintainer(ctx, viewer.database_id) { "maintainer" } else { "contributor" };
-        let tokens = create_session(ctx, viewer.database_id, role, channel, SessionOptions::default())?;
-        let actor = format!("u{}", viewer.database_id);
-        if created {
-            append_audit(ctx, AuditInput {
-                at: iso(now), actor: actor.clone(), op: "person.tier", object: actor.clone(), prior_state: None, new_state: Some(t.tier),
-                reason: Some("sign-in-minimal".into()), request_id: request_id.into(), data: json!({ "login": viewer.login, "inputs": {} }),
-            })?;
-        }
-        append_audit(ctx, AuditInput {
-            at: iso(now), actor, op: "auth.session.create", object: tokens.session_id.clone(), new_state: Some(role.into()), reason: Some(channel.into()),
-            request_id: request_id.into(), ..Default::default()
-        })?;
-        let mut out = object(json!({ "status": "ok" }));
-        out.extend(tokens.to_object());
-        out.insert("role".into(), role.into());
-        out.insert("person".into(), json!({ "id": viewer.database_id, "login": viewer.login }));
-        Ok(out)
-    })
-}
-
-/// Mint a least-privilege `channel = "ask-only"` bearer token (`shr_ask_...`) for a whitelisted/Core developer.
-/// Stored exclusively as `SHA-256(access_token)` in `sessions`; revocable via `DELETE /api/v1/auth/sessions/:id`.
-pub fn create_ask_token(ctx: &Ctx, person: i64, label: Option<&str>, request_id: &str) -> Res<Value> {
-    let clean_label = match label.map(js::trim).filter(|s| !s.is_empty()) {
-        Some(l) if js::len(l) > 64 || l.chars().any(|ch| ch.is_control()) => {
-            return invalid("label: at most 64 printable characters");
-        }
-        Some(l) => Some(l.to_owned()),
-        None => None,
-    };
-    let now = ctx.now();
-    let now_iso = iso(now);
-    let active_ask_tokens = ctx.db.count(
-        "SELECT COUNT(*) AS n FROM sessions WHERE person = ? AND channel = ? AND revoked_at IS NULL AND access_expires > ?",
-        params![person, ASK_ONLY_CHANNEL, now_iso],
-    )?;
-    if active_ask_tokens >= 10 {
-        return Err(ApiError::new(Category::LimitReached, "ask-tokens-max-active: at most 10 active ask-only tokens per account; revoke an unused token first").into());
-    }
-    let access_token = format!("shr_ask_{}", ctx.random_token(32));
-    let session_id = format!("ses_{}", ctx.random_token(12));
-    let access_expires_at = iso(now + ASK_TOKEN_TTL);
-    ctx.db.tx(|| {
-        if require_person(ctx, person)?.suspended_reason.is_some_and(|r| !r.is_empty()) {
-            return fail(Category::Unauthenticated, "account-suspended");
-        }
-        ctx.db.run(
-            "INSERT INTO sessions (id, person, role, channel, access_hash, access_expires, run_id, created_at, authenticated_at)
-             VALUES (?, ?, 'contributor', ?, ?, ?, ?, ?, ?)",
-            params![session_id, person, ASK_ONLY_CHANNEL, sha256(&access_token), access_expires_at, clean_label, now_iso, now_iso],
-        )?;
-        append_audit(ctx, AuditInput {
-            at: now_iso, actor: format!("u{person}"), op: "auth.session.create", object: session_id.clone(),
-            new_state: Some("contributor".into()), reason: Some(ASK_ONLY_CHANNEL.into()),
-            request_id: request_id.into(), ..Default::default()
-        })?;
-        Ok(json!({
-            "status": "ok",
-            "channel": ASK_ONLY_CHANNEL,
-            "session_id": session_id,
-            "access_token": access_token,
-            "access_expires_at": access_expires_at,
-            "label": clean_label,
-            "scope": ["corpus_reads", "questions:draft", "questions:submit", "me:questions", "sessions:revoke"],
-        }))
-    })
-}
-
 fn sign_in_inner(ctx: &Ctx, github_token: &str, channel: &str, request_id: &str, poll_hash: Option<&str>, device: Option<DeviceSignIn<'_>>) -> Res<Object> {
     let now = ctx.now();
     // Only an approved device exchange has already consumed a GitHub code: one retry of the idempotent viewer read,
@@ -848,16 +729,10 @@ pub fn list_sessions(ctx: &Ctx, person: i64, current: &str) -> Res<Value> {
         "SELECT * FROM sessions WHERE person = ? AND revoked_at IS NULL AND (refresh_expires > ? OR access_expires > ?) ORDER BY created_at",
         params![person, now, now],
     )?;
-    Ok(rows.into_iter().map(|s| {
-        let mut o = json!({
-            "session_id": s.id, "role": s.role, "channel": s.channel, "created_at": s.created_at, "access_expires_at": s.access_expires,
-            "refresh_expires_at": s.refresh_expires, "current": s.id == current,
-        });
-        if s.channel == ASK_ONLY_CHANNEL && let Some(label) = s.run_id {
-            o["label"] = label.into();
-        }
-        o
-    }).collect())
+    Ok(rows.into_iter().map(|s| json!({
+        "session_id": s.id, "role": s.role, "channel": s.channel, "created_at": s.created_at, "access_expires_at": s.access_expires,
+        "refresh_expires_at": s.refresh_expires, "current": s.id == current,
+    })).collect())
 }
 
 pub fn revoke_session(ctx: &Ctx, person: i64, session: &str, request_id: &str) -> Res<Value> {

@@ -375,7 +375,6 @@ fn draft_question(ctx: &Ctx, args: Option<&Value>) -> ToolResult<Value> {
 /// Who calls. Only `person` may write.
 pub struct McpAuth {
     pub person: Option<i64>,
-    pub ask_only: bool,
     pub request_id: String,
 }
 
@@ -447,9 +446,6 @@ fn call_ask_question(ctx: &Ctx, args: Option<&Value>, auth: &McpAuth) -> Answer<
 
 fn call_server_tool(ctx: &Ctx, name: &str, args: Option<&Value>, auth: &McpAuth) -> Answer<String> {
     if name == "report_bug" {
-        if auth.ask_only {
-            return Err(api_error(crate::util::ApiError::new(crate::util::Category::NotEligible, "ask-only-token-scope")).into());
-        }
         let empty = Object::new();
         let a = args.and_then(Value::as_object).unwrap_or(&empty);
         let report = match auth.person {

@@ -431,7 +431,6 @@ pub fn addr_key(ctx: &Ctx, c: &TaskRequest) -> String {
 
 pub fn require_auth(ctx: &Ctx, c: &TaskRequest) -> Res<Auth> {
     let a = auth::authenticate(ctx, c.header("authorization").as_deref(), c.header("cookie").as_deref())?.ok_or(ApiError::bare(Category::Unauthenticated))?;
-    auth::check_channel_scope(&a, &c.raw.method, &c.path)?;
     // ADR 0019: an exception that expired (or was granted) since the last refresh takes effect on the next call.
     if let Some(p) = person_row(ctx, a.person)? {
         sync_exception(ctx, p, "auth-sync")?;

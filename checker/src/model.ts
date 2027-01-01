@@ -710,29 +710,6 @@ export interface GovernanceRoster {
   unranked?: UnrankedAccount[];
   /** Weekly prize payout claim registry (governance/prize-claims.yaml): notifies winners with `status: "unclaimed"` when leasing work. Optional: absent = none. */
   prize_claims?: PrizeClaimEntry[];
-  /** Curated whitelisted question askers (governance/whitelisted-askers.yaml): Priority Lane 1 Ask Studio access. Optional: absent = none. */
-  whitelisted_askers?: WhitelistedAskerEntry[];
-  /** Known contributors to Bitcoin Core ecosystem repos (governance/bitcoin-contributors.yaml): Priority Lane 1 Ask Studio access. Optional: absent = none. */
-  bitcoin_contributors?: BitcoinContributorEntry[];
-}
-
-export const BITCOIN_CONTRIBUTOR_REPOS = ["bitcoin/bitcoin", "bitcoin-core/secp256k1", "bitcoin/bips"] as const;
-export type BitcoinContributorRepo = (typeof BITCOIN_CONTRIBUTOR_REPOS)[number];
-
-export interface BitcoinContributorEntry {
-  id: number;
-  login: string;
-  repos: BitcoinContributorRepo[];
-}
-
-export interface WhitelistedAskerEntry {
-  id: number;
-  login: string;
-  affiliation?: string;
-  reason: string;
-  granted_by: string;
-  granted_at: string;
-  expires: string;
 }
 
 export const PRIZE_CLAIM_STATUSES = ["unclaimed", "claimed", "paid", "expired"] as const;

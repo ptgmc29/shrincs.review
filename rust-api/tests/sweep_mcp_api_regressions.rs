@@ -289,8 +289,7 @@ fn issue_223131_question_intake_rejects_nonexistent_targets_and_accepts_merged_t
         "{mcp_body}"
     );
 
-    // 3. Existing merged targets (`SPC-state`, `PIN-R0-bip`, `FND-000001`) succeed: under rates-15 pre-publication
-    //    quarantine they enter `question_intake` (`pending-review`, non-public) and open a task upon 1-click maintainer sign-off.
+    // 3. Existing merged targets (`SPC-state`, `PIN-R0-bip`, `FND-000001`) succeed and open a task.
     let (status_ok, body_ok) = api.ask(
         &user,
         "POST",
@@ -302,17 +301,8 @@ fn issue_223131_question_intake_rejects_nonexistent_targets_and_accepts_merged_t
         }),
     );
     assert_eq!(status_ok, 200, "{body_ok}");
-    assert_eq!(body_ok["state"], "pending-review", "{body_ok}");
-    let intake_id = body_ok["intake_id"].as_str().expect("intake_id").to_owned();
-    let maintainer = api.browser(1);
-    let (rev_status, rev_body) = api.ask(
-        &maintainer,
-        "POST",
-        "/api/v1/admin/questions/intake/review",
-        json!({ "decisions": [{ "id": intake_id, "decision": "approve" }] }),
-    );
-    assert_eq!(rev_status, 200, "{rev_body}");
-    assert!(rev_body["results"][0]["task"].as_str().is_some_and(|t| t.starts_with("TASK-")), "{rev_body}");
+    assert_eq!(body_ok["state"], "open", "{body_ok}");
+    assert!(body_ok["task"].as_str().is_some_and(|t| t.starts_with("TASK-")), "{body_ok}");
 }
 
 // ---- 3. Issue #237127: MCP preserves -32000 still-building + retry_after during corpus build ----
@@ -395,7 +385,7 @@ fn issue_237127_mcp_returns_32000_still_building_with_retry_after_during_corpus_
             "arguments": { "query": "signing state" }
         }
     });
-    let auth = McpAuth { person: None, ask_only: false, request_id: "req-still-building".into() };
+    let auth = McpAuth { person: None, request_id: "req-still-building".into() };
     let reply = handle_mcp(&late_ctx, &task_req, &rpc_req, &auth).unwrap();
 
     release.store(true, Ordering::SeqCst);

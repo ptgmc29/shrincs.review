@@ -44,11 +44,11 @@ output "bake_subnet_id" {
 }
 
 output "runner_vpc_id" {
-  value = var.enable_runner_vpc ? aws_vpc.runners[0].id : ""
+  value = aws_vpc.runners.id
 }
 
 output "runner_vpc_cidr" {
-  value = var.enable_runner_vpc ? aws_vpc.runners[0].cidr_block : var.runner_vpc_cidr
+  value = aws_vpc.runners.cidr_block
 }
 
 output "runner_subnet_ids" {
@@ -57,7 +57,7 @@ output "runner_subnet_ids" {
 
 output "runner_s3_endpoint_id" {
   description = "Used for the aws:SourceVpce lock on runner uploads (03 §2.3 B)."
-  value       = var.enable_runner_vpc ? aws_vpc_endpoint.runner_s3[0].id : ""
+  value       = aws_vpc_endpoint.runner_s3.id
 }
 
 output "main_s3_endpoint_id" {
@@ -74,7 +74,7 @@ output "main_vpc_resolver_cidr" {
 }
 
 output "runner_vpc_resolver_cidr" {
-  value = "${cidrhost(var.enable_runner_vpc ? aws_vpc.runners[0].cidr_block : var.runner_vpc_cidr, 2)}/32"
+  value = "${cidrhost(aws_vpc.runners.cidr_block, 2)}/32"
 }
 
 output "api_route_table_association_id" {

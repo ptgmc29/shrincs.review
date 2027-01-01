@@ -18,10 +18,6 @@ impl Outbound for GitHub {
             ("github", "webAuthorizeUrl") => format!("https://github.com/login/oauth/authorize?state={}", args[0].as_str().unwrap()).into(),
             ("github", "exchangeWebCode") => json!({ "token": "gh" }),
             ("github", "fetchViewer") => json!({ "databaseId": id, "login": format!("user{id}"), "createdAt": "2015-01-01T00:00:00.000Z", "contributionsByMonth": { "2026-10": 5, "2026-11": 5 } }),
-            ("github", "fetchViewerMinimal") => json!({ "databaseId": id, "login": format!("user{id}"), "createdAt": "2015-01-01T00:00:00.000Z", "contributionsByMonth": {} }),
-            ("github", "verifyContributorCommits") => {
-                if id == 777_001 { json!(["bitcoin/bitcoin"]) } else { json!([]) }
-            }
             _ => return Err(CallError::NotPorted("the test")),
         })
     }
@@ -97,18 +93,6 @@ impl Api {
         let r = self.send("GET", &back, &[("x-forwarded-for", "10.2.0.1"), ("cookie", &state)], "");
         assert_eq!(r.status, 200);
         Who::Browser { cookie: cookie(&r, "__Host-shrincs_session="), csrf: answer(&r).1["csrf_token"].as_str().map(str::to_owned) }
-    }
-    /// Privacy-hardened `/auth/github/login?intent=ask` browser sign-in (zero `signin_addresses` persistence).
-    #[allow(dead_code)]
-    pub fn browser_ask(&self, id: i64) -> Who {
-        *self.next.0.lock().unwrap() = id;
-        let cookie = |r: &Reply, name: &str| r.headers.iter().find_map(|(k, v)| (k == "set-cookie" && v.starts_with(name)).then(|| v.split(';').next().unwrap().to_owned())).unwrap();
-        let login = self.send("GET", "/auth/github/login?intent=ask&return_to=/ask/", &[("x-forwarded-for", "10.2.0.9")], "");
-        let state = cookie(&login, "__Host-shrincs_oauth=");
-        let back = format!("/auth/github/callback?code=c&state={}", state.split_once('=').unwrap().1);
-        let r = self.send("GET", &back, &[("x-forwarded-for", "10.2.0.9"), ("cookie", &state)], "");
-        assert_eq!(r.status, 302);
-        Who::Browser { cookie: cookie(&r, "__Host-shrincs_session="), csrf: Some(cookie(&r, "__Host-shrincs_csrf=").split_once('=').unwrap().1.to_owned()) }
     }
     pub fn pass(&self, ms: i64) {
         self.env.clock.fetch_add(ms, Ordering::SeqCst);

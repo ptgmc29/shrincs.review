@@ -63,16 +63,6 @@ pub fn fetch_viewer(ctx: &Ctx, token: &str, from: Ms, to: Ms) -> Res<Viewer> {
 pub fn fetch_user(ctx: &Ctx, login: &str, from: Ms, to: Ms) -> Res<Viewer> {
     Ctx::decode(ctx.call("github", "fetchUser", &[login.into(), json!(js::iso(from)), json!(js::iso(to))])?)
 }
-/// Minimal 3-field `GET /user` read (`{ id, login, created_at }`, empty contribution calendar) for privacy-hardened
-/// `/auth/github/login?intent=ask` browser sign-ins. The user token is discarded immediately after.
-pub fn fetch_viewer_minimal(ctx: &Ctx, token: &str) -> Res<Viewer> {
-    Ctx::decode(ctx.call("github", "fetchViewerMinimal", &[token.into()])?)
-}
-/// Public commit verification across `bitcoin/bitcoin`, `bitcoin-core/secp256k1`, and `bitcoin/bips` using the server's
-/// own read credential (zero user OAuth scopes). Returns the subset of repos with `>= 1` commit authored by `expected_id`.
-pub fn verify_contributor_commits(ctx: &Ctx, login: &str, expected_id: i64) -> Res<Vec<String>> {
-    Ctx::decode(ctx.call("github", "verifyContributorCommits", &[login.into(), json!(expected_id)])?)
-}
 
 // ---- the client -----------------------------------------------------------------------------------------------------------------
 
@@ -349,50 +339,6 @@ impl HttpGitHubClient {
         decode_viewer(&self.post_json_within(Operation::Graphql, json!({ "query": query, "variables": variables }), Some(token), timeout).await?, login)
     }
 
-    /// Verify public commits authored by `(login, expected_id)` in `bitcoin/bitcoin`, `bitcoin-core/secp256k1`, or `bitcoin/bips`.
-    pub async fn verify_contributor_commits(&self, login: &str, expected_id: i64) -> Result<Value, ApiError> {
-        if login.is_empty() || expected_id <= 0 {
-            return Ok(json!([]));
-        }
-        let token = match &self.app_token {
-            Some(cred) => tokio::time::timeout(self.timeout, cred.get()).await.ok().and_then(Result::ok).filter(|t| !t.is_empty()),
-            None => None,
-        };
-        let mut matched: Vec<&'static str> = Vec::new();
-        for repo in ["bitcoin/bitcoin", "bitcoin-core/secp256k1", "bitcoin/bips"] {
-            let mut q = url::form_urlencoded::Serializer::new(String::new());
-            q.append_pair("author", login).append_pair("per_page", "1");
-            let url = self.api.at(&format!("/repos/{repo}/commits?{}", q.finish()));
-            let mut req = self.http.request(Method::GET, &url).header(header::ACCEPT, "application/vnd.github+json");
-            if let Some(t) = token.as_deref() {
-                req = req.header(header::AUTHORIZATION, format!("bearer {t}"));
-            }
-            let answer = within(self.timeout.min(VIEWER_REST_TIMEOUT), async {
-                let response = send(req).await?;
-                let status = response.status();
-                Ok(if status.is_success() { Ok(read_json(response).await?) } else { Err(status.as_u16()) })
-            }).await;
-            match answer {
-                Ok(Ok(Value::Array(arr))) => {
-                    if arr.iter().any(|c| c.pointer("/author/id").and_then(Value::as_i64) == Some(expected_id)) {
-                        matched.push(repo);
-                    }
-                }
-                Ok(Err(401)) => {
-                    if let (Some(cred), Some(t)) = (&self.app_token, token.as_deref()) {
-                        cred.invalidate(t);
-                    }
-                    return Err(Operation::RestUser.failed(401));
-                }
-                Ok(Err(429 | 500..=599)) => return Err(Operation::RestUser.failed("unavailable")),
-                Err(Fault::Timeout) => return Err(Operation::RestUser.failed("timeout")),
-                Err(Fault::Transport(_) | Fault::Redirect) => return Err(Operation::RestUser.failed("network")),
-                _ => {}
-            }
-        }
-        Ok(json!(matched))
-    }
-
     /// The `github` dependency, as `ctx.call` names it.
     pub async fn call(&self, function: &str, args: &[Value]) -> Result<Value, CallError> {
         let arg = |i: usize| args.get(i).and_then(Value::as_str).unwrap_or("");
@@ -402,9 +348,7 @@ impl HttpGitHubClient {
             "webAuthorizeUrl" => Ok(self.web_authorize_url(arg(0)).into()),
             "exchangeWebCode" => self.exchange_web_code(arg(0)).await,
             "fetchViewer" => self.fetch_viewer(arg(0), arg(1), arg(2)).await,
-            "fetchViewerMinimal" => self.fetch_viewer_rest(arg(0)).await,
             "fetchUser" => self.fetch_user(arg(0), arg(1), arg(2)).await,
-            "verifyContributorCommits" => self.verify_contributor_commits(arg(0), args.get(1).and_then(Value::as_i64).unwrap_or(0)).await,
             _ => return Err(CallError::NotPorted("github client")),
         }.map_err(CallError::Api)
     }

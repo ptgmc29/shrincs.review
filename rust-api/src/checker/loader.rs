@@ -288,7 +288,7 @@ pub fn load_repo_after(root: &Path, before: Option<&RepoContent>) -> Result<Repo
 /// governance/*.yaml; a missing file is an empty list.
 pub fn load_governance(root: &Path) -> Result<GovernanceRoster, String> {
     let (mut out, c) = (crate::util::Object::new(), Checkout::new(root));
-    for key in ["maintainers", "badges", "exceptions", "conflicts", "throughput", "implementers", "org_admins", "bug_credits", "trusted_reporters", "unranked", "prize_claims", "whitelisted_askers", "bitcoin_contributors"] {
+    for key in ["maintainers", "badges", "exceptions", "conflicts", "throughput", "implementers", "org_admins", "bug_credits", "trusted_reporters", "unranked", "prize_claims"] {
         let file = root.join("governance").join(format!("{}.yaml", key.replace('_', "-")));
         let list = if c.exists(&file) { parse_yaml(&c.text(&file)?)?.get(key).filter(|v| !v.is_null()).cloned() } else { None };
         out.insert(key.into(), list.unwrap_or_else(|| json!([])));

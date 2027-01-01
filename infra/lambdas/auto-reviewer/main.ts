@@ -16,7 +16,6 @@ import { SessionProvider, sessionSecretArn } from "../orchestrator/session.ts";
 import { PromptCachingBedrockProvider } from "./bedrock.ts";
 import { handle } from "./handler.ts";
 import { decodeCitationBytesAsync } from "./pdf.ts";
-import { isQuestionAssistantEvent, runQuestionAudit, runQuestionDraft, type QuestionAssistantEvent } from "./question-assistant.ts";
 
 export const REQUIRED_ENV = ["TASK_API_BASE", "INTERNAL_HMAC_SECRET_ARN", "AWS_REGION"] as const;
 /**
@@ -203,19 +202,8 @@ function getClients(region: string, base: string, secretArn: string) {
   return cachedClients;
 }
 
-export async function handler(job: AutoReviewJob | QuestionAssistantEvent): Promise<Record<string, unknown>> {
+export async function handler(job: AutoReviewJob): Promise<Record<string, unknown>> {
   if (process.env.AUTO_REVIEW === "0") return { skipped: "AUTO_REVIEW=0" };
-  if (isQuestionAssistantEvent(job)) {
-    const region = process.env.AWS_REGION || "us-east-1";
-    const models = panelModels(process.env, undefined);
-    const bedrock = new BedrockRuntimeClient({ region, maxAttempts: 1 });
-    const enableExplicitCache = process.env.AUTO_REVIEW_EXPLICIT_CACHE === "true";
-    const panel = models.map((model) => ({
-      provider: new PromptCachingBedrockProvider(bedrock, model, { enableExplicitCache }),
-      price: PRICES[`bedrock:${model}`],
-    }));
-    return job.mode === "question-draft" ? runQuestionDraft(job, panel) : runQuestionAudit(job, panel);
-  }
   for (const k of REQUIRED_ENV) if (!process.env[k]) throw new Error(`missing ${k}`);
   const region = process.env.AWS_REGION as string;
   const models = panelModels(process.env, job.model);

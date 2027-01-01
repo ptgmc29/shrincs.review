@@ -4,8 +4,8 @@ import { parse as parseYaml } from "yaml";
 import { array, bool, checkControlChars, date, int, object, oneOf, opt, req, str, type VCtx } from "./fields.ts";
 import { err, type Issue } from "./issues.ts";
 import {
-  BITCOIN_CONTRIBUTOR_REPOS, BUG_CREDIT_GRADES, BUG_CREDIT_KINDS, BUG_CREDIT_LEGACY_CUTOFF, BUG_CREDIT_LEGACY_SEVERITIES, GHSA_ID_RE, PRIZE_CLAIM_STATUSES, TIERS,
-  type BitcoinContributorEntry, type BugCreditEntry, type BugCreditKind, type GovernanceRoster, type Implementer, type PrizeClaimEntry, type TierException, type TrustedReporter, type UnrankedAccount, type WhitelistedAskerEntry,
+  BUG_CREDIT_GRADES, BUG_CREDIT_KINDS, BUG_CREDIT_LEGACY_CUTOFF, BUG_CREDIT_LEGACY_SEVERITIES, GHSA_ID_RE, PRIZE_CLAIM_STATUSES, TIERS,
+  type BugCreditEntry, type BugCreditKind, type GovernanceRoster, type Implementer, type PrizeClaimEntry, type TierException, type TrustedReporter, type UnrankedAccount,
 } from "./model.ts";
 
 const LOGIN = str;
@@ -53,27 +53,14 @@ const SPECS = {
     },
     { closed: true },
   ),
-  whitelisted_askers: object(
-    {
-      id: req(int(1)), login: req(LOGIN), affiliation: opt(str), reason: req(str),
-      granted_by: req(str), granted_at: req(date), expires: req(date),
-    },
-    { closed: true },
-  ),
-  bitcoin_contributors: object(
-    {
-      id: req(int(1)), login: req(LOGIN), repos: req(array(oneOf(BITCOIN_CONTRIBUTOR_REPOS))),
-    },
-    { closed: true },
-  ),
 } as const;
 
 export function validateGovernance(g: GovernanceRoster): Issue[] {
   const out: Issue[] = [];
   for (const [key, v] of Object.entries(SPECS) as [keyof GovernanceRoster, (typeof SPECS)[keyof typeof SPECS]][]) {
-    const c: VCtx = { path: `governance/${key.replaceAll("_", "-")}.yaml`, out };
+    const c: VCtx = { path: `governance/${key.replace("_", "-")}.yaml`, out };
     const list = g[key] as unknown;
-    if ((key === "implementers" || key === "org_admins" || key === "trusted_reporters" || key === "unranked" || key === "prize_claims" || key === "whitelisted_askers" || key === "bitcoin_contributors") && list === undefined) continue; // optional
+    if ((key === "implementers" || key === "org_admins" || key === "trusted_reporters" || key === "unranked" || key === "prize_claims") && list === undefined) continue; // optional (ADR 0025; F10 list; trusted reporters; unranked team list; prize claims)
     checkControlChars(list, c, key);
     array(v)(list, c, key);
     if (key === "exceptions" && Array.isArray(list)) out.push(...exceptionIssues(list as TierException[], c.path));
@@ -137,12 +124,6 @@ export function validateGovernance(g: GovernanceRoster): Issue[] {
           }
         }
       });
-    }
-    if (key === "whitelisted_askers" && Array.isArray(list)) {
-      out.push(...whitelistedAskerIssues(list as WhitelistedAskerEntry[], g, c.path));
-    }
-    if (key === "bitcoin_contributors" && Array.isArray(list)) {
-      out.push(...bitcoinContributorIssues(list as BitcoinContributorEntry[], c.path));
     }
   }
   out.push(...validateBugCredits(g));
@@ -472,85 +453,6 @@ export function unclaimedPrizeClaims(
   return (g?.prize_claims ?? [])
     .filter((e) => e.id === id && e.status === "unclaimed")
     .sort((a, b) => a.week - b.week || a.rank - b.rank);
-}
-
-/** Curated whitelisted question askers (governance/whitelisted-askers.yaml): unique id/login, roster maintainer, expiry after grant <= 366d. */
-function whitelistedAskerIssues(list: WhitelistedAskerEntry[], g: GovernanceRoster, path: string): Issue[] {
-  const out: Issue[] = [];
-  const seen = new Map<number, number>();
-  const logins = new Map<string, { i: number; id: unknown }>();
-  const maintainers = new Set((g.maintainers ?? []).map((m) => m.login));
-  const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
-  list.forEach((e, i) => {
-    if (!e || typeof e !== "object") return;
-    for (const f of ["granted_at", "expires"] as const) {
-      if (typeof e[f] === "string" && !DAY_RE.test(e[f])) {
-        out.push(err(path, "governance.whitelisted-asker-date", `whitelisted_askers[${i}]: ${f} must be a UTC date YYYY-MM-DD`));
-      }
-    }
-    if (typeof e.expires === "string" && typeof e.granted_at === "string" && DAY_RE.test(e.expires) && DAY_RE.test(e.granted_at)) {
-      if (e.expires <= e.granted_at) {
-        out.push(err(path, "governance.whitelisted-asker-expiry", `whitelisted_askers[${i}]: expires must be after granted_at`));
-      } else if (Date.parse(e.expires) - Date.parse(e.granted_at) > MAX_EXCEPTION_DAYS * 86_400_000) {
-        out.push(err(path, "governance.whitelisted-asker-term", `whitelisted_askers[${i}]: a whitelisted-asker grant lasts at most ${MAX_EXCEPTION_DAYS} days; renew it with a new PR`));
-      }
-    }
-    if (typeof e.id === "number") {
-      const prior = seen.get(e.id);
-      if (prior !== undefined) out.push(err(path, "governance.whitelisted-asker-duplicate", `whitelisted_askers[${i}]: id ${e.id} already has an entry (whitelisted_askers[${prior}])`));
-      else seen.set(e.id, i);
-    }
-    if (typeof e.login === "string") {
-      const k = e.login.toLowerCase();
-      const prior = logins.get(k);
-      if (prior === undefined) logins.set(k, { i, id: e.id });
-      else if (prior.id !== e.id) out.push(err(path, "governance.whitelisted-asker-duplicate", `whitelisted_askers[${i}]: login ${e.login} already has an entry under another id (whitelisted_askers[${prior.i}])`));
-    }
-    if (typeof e.granted_by === "string" && e.granted_by.trim() !== "" && !maintainers.has(e.granted_by)) {
-      out.push(err(path, "governance.whitelisted-asker-maintainer", `whitelisted_askers[${i}].granted_by: "${e.granted_by}" is not a maintainer in governance/maintainers.yaml`));
-    }
-  });
-  return out;
-}
-
-/** Bitcoin Core ecosystem contributor snapshot (governance/bitcoin-contributors.yaml): unique id, non-empty deduplicated repos. */
-function bitcoinContributorIssues(list: BitcoinContributorEntry[], path: string): Issue[] {
-  const out: Issue[] = [];
-  const seen = new Map<number, number>();
-  list.forEach((e, i) => {
-    if (!e || typeof e !== "object") return;
-    if (typeof e.id === "number") {
-      const prior = seen.get(e.id);
-      if (prior !== undefined) out.push(err(path, "governance.bitcoin-contributor-duplicate", `bitcoin_contributors[${i}]: id ${e.id} already has an entry (bitcoin_contributors[${prior}])`));
-      else seen.set(e.id, i);
-    }
-    if (Array.isArray(e.repos)) {
-      if (e.repos.length === 0) {
-        out.push(err(path, "governance.bitcoin-contributor-repos", `bitcoin_contributors[${i}].repos: must list at least one repository`));
-      } else if (new Set(e.repos).size !== e.repos.length) {
-        out.push(err(path, "governance.bitcoin-contributor-repos", `bitcoin_contributors[${i}].repos: duplicate repository entry`));
-      }
-    }
-  });
-  return out;
-}
-
-/** Active curated whitelisted-asker entry for numeric GitHub `id` on `at` (UTC `YYYY-MM-DD` or `Date`). */
-export function activeWhitelistedAsker(
-  g: Pick<GovernanceRoster, "whitelisted_askers"> | undefined,
-  id: number,
-  at: Date | string,
-): WhitelistedAskerEntry | undefined {
-  const day = typeof at === "string" ? at.slice(0, 10) : at.toISOString().slice(0, 10);
-  return (g?.whitelisted_askers ?? []).find((e) => e.id === id && e.granted_at <= day && day < e.expires);
-}
-
-/** Known Bitcoin Core ecosystem contributor snapshot entry for numeric GitHub `id`, if present. */
-export function bitcoinContributorOf(
-  g: Pick<GovernanceRoster, "bitcoin_contributors"> | undefined,
-  id: number,
-): BitcoinContributorEntry | undefined {
-  return (g?.bitcoin_contributors ?? []).find((e) => e.id === id);
 }
 
 /** Matches declared contributor account switches in `governance/conflicts.yaml` (`"second account of @login"`). */

@@ -36,7 +36,6 @@ pub const FOCUS_SYNTHESIS_PRIORITY: f64 = 96.0;
 pub const FOCUS_FAMILY_RELAXATION_HOURS: f64 = 4.0;
 /// Audit op of an asked question. A rebuild replays it.
 pub const QUESTION_OP: &str = "question.ask";
-pub const ANONYMOUS_AUTHOR: i64 = 0;
 
 pub fn is_focus_symposium_subject(subject: Option<&str>) -> bool {
     subject.is_some_and(|s| s.ends_with(FOCUS_SUFFIX) || s.ends_with(FOCUS_SYNTHESIS_SUFFIX))
@@ -280,13 +279,7 @@ fn insert_entry(ctx: &Ctx, e: NewEntry, request_id: &str, prefix: &str) -> Res<E
         data["why"] = why.as_str().into();
     }
     append_audit(ctx, AuditInput {
-        at: r.at.clone(),
-        actor: if r.author <= 0 { "anonymous".into() } else { format!("u{}", r.author) },
-        object: r.id.clone(),
-        prior_state: r.supersedes.clone(),
-        new_state: Some(r.subject.clone()),
-        request_id: request_id.into(),
-        data,
+        at: r.at.clone(), actor: format!("u{}", r.author), object: r.id.clone(), prior_state: r.supersedes.clone(), new_state: Some(r.subject.clone()), request_id: request_id.into(), data,
         op: match e.kind {
             "question" => QUESTION_OP, "context" => "implementer.context", "addressed" => "implementer.addressed", "second-look" => "implementer.second-look",
             "focus" => "implementer.focus", "answer" => "implementer.answer", "verified-fixed" => "implementer.verified-fixed", kind => unreachable!("entry kind {kind}"),
@@ -606,33 +599,14 @@ fn ask_spec(ctx: &Ctx, k: AskKind, e: &EntryRow, restore: Option<Restore>, recor
         .map_or_else(|| ctx.repo.as_ref().map_or("R1", |r| r.baseline_current.as_str()).to_owned(), str::to_owned);
     let pins = recorded.and_then(|d| d.get("pins")).filter(|v| v.is_array())
         .map_or_else(|| ask_target_pins_for_baseline(ctx, &targets, Some(&baseline)), |v| unique_pin_ids(&strings(Some(v))));
-    let slots = recorded
-        .and_then(|d| d.get("slots"))
-        .and_then(Value::as_f64)
-        .filter(|n| n.is_finite() && *n > 0.0)
-        .unwrap_or_else(|| ask_policy(ctx, k).auto_task_slots);
-    let priority = recorded
-        .and_then(|d| d.get("priority"))
-        .and_then(Value::as_f64)
-        .filter(|n| n.is_finite())
-        .unwrap_or_else(|| k.priority(ctx, e.author));
-    let mut audit = match json!({ "pins": pins, "baseline": baseline }) {
+    let audit = match json!({ "pins": pins, "baseline": baseline }) {
         Value::Object(o) => o,
         _ => Object::new(),
     };
-    if let Some(rec) = recorded {
-        if let Some(p) = rec.get("priority") {
-            audit.insert("priority".into(), p.clone());
-        }
-        if let Some(h) = rec.get("subject_asker_hmac") {
-            audit.insert("subject_asker_hmac".into(), h.clone());
-        }
-    }
-    let authors = if e.author > 0 { vec![e.author] } else { vec![] };
     SynthSpec {
         restore, kind: "lead-research".into(), subject: format!("{}{}", e.id, k.suffix()), round: 1, title: format!("{}: {}", k.title_prefix(), e.id),
-        slots, min_tier: "T1".into(), track: "general".into(), authors,
-        targets, pins: Some(pins), baseline, audit, priority: Some(priority), scope: Some(k.scope(&e.id)),
+        slots: ask_policy(ctx, k).auto_task_slots, min_tier: "T1".into(), track: "general".into(), authors: vec![e.author],
+        targets, pins: Some(pins), baseline, audit, priority: Some(k.priority(ctx, e.author)), scope: Some(k.scope(&e.id)),
         deliverable: Some("A finding (findings/<FND>/finding.md) or a null result (graveyard/GRV-<id>.md) answering the question".into()),
         unwindowed: !e.subject.starts_with("sourcing:"), ..Default::default()
     }
@@ -652,63 +626,7 @@ pub fn restore_ask_task(ctx: &Ctx, task: &str, data: &Object) -> Res {
     }
     let Some(e) = ctx.db.get::<EntryRow>("SELECT * FROM implementer_entries WHERE id = ? AND kind = ?", [entry, k.kind()])? else { return Ok(()) };
     ensure_synthetic(ctx, &ask_spec(ctx, k, &e, Some(restored(ctx, task, data)), Some(data)), "rebuild", "system:rebuild")?;
-    if let Some(hmac) = data.get("subject_asker_hmac").and_then(Value::as_str).filter(|h| !h.is_empty()) {
-        ctx.db.run("INSERT OR REPLACE INTO anonymous_task_askers (task, asker_hmac) VALUES (?, ?)", params![task, hmac])?;
-    }
     set_round_task(ctx, &e.id, task)
-}
-
-/// Publish a maintainer-approved `question_intake` item into `implementer_entries`, the public `audit` log, and `tasks`.
-/// Runs inside the caller's transaction.
-pub fn publish_approved_question(
-    ctx: &Ctx,
-    author: i64,
-    input: AskInput,
-    slots: f64,
-    priority: f64,
-    subject_asker_hmac: Option<&str>,
-    force_backlog: bool,
-    actor: &str,
-    request_id: &str,
-) -> Res<(EntryRow, String)> {
-    let mut e = insert_entry(
-        ctx,
-        NewEntry {
-            kind: AskKind::Question.kind(),
-            subject: &input.subject,
-            author,
-            body: format!("{}\n\n{}", input.title, input.question),
-            link: Some(input.targets.join(",")).filter(|_| !input.targets.is_empty()),
-            why: input.why,
-            ..Default::default()
-        },
-        request_id,
-        AskKind::Question.prefix(),
-    )?;
-    let mut recorded = Object::new();
-    recorded.insert("slots".into(), js::num(slots));
-    recorded.insert("priority".into(), js::num(priority));
-    if let Some(hmac) = subject_asker_hmac {
-        recorded.insert("subject_asker_hmac".into(), hmac.into());
-    }
-    let mut spec = ask_spec(ctx, AskKind::Question, &e, None, Some(&recorded));
-    if force_backlog {
-        spec.unwindowed = false;
-    }
-    ensure_synthetic(ctx, &spec, request_id, actor)?;
-    let task = ctx
-        .db
-        .get::<String>("SELECT id FROM tasks WHERE synthetic = 1 AND kind = 'lead-research' AND subject = ?", [&spec.subject])?
-        .ok_or_else(|| Error::Internal(format!("no task for {}", spec.subject)))?;
-    if force_backlog {
-        ctx.db.run("UPDATE tasks SET backlog = 1 WHERE id = ?", [&task])?;
-    }
-    if let Some(hmac) = subject_asker_hmac {
-        ctx.db.run("INSERT OR REPLACE INTO anonymous_task_askers (task, asker_hmac) VALUES (?, ?)", params![task, hmac])?;
-    }
-    set_round_task(ctx, &e.id, &task)?;
-    e.round_task = Some(task.clone());
-    Ok((e, task))
 }
 
 fn focus_synthesis_spec(ctx: &Ctx, entry: &EntryRow, focus_id: &str, focus_targets: &str, focus_baseline: &str, lab_holders: &[i64], restore: Option<Restore>) -> SynthSpec {

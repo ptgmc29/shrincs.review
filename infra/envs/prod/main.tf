@@ -99,7 +99,6 @@ module "network" {
   source                     = "../../modules/network"
   name_prefix                = var.name_prefix
   region                     = var.region
-  enable_runner_vpc          = var.enable_runner_fleet
   runner_bucket_names        = [local.buckets.staging, local.buckets.results]
   runner_staging_bucket_name = local.buckets.staging
   runner_results_bucket_name = local.buckets.results

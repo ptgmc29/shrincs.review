@@ -93,7 +93,7 @@ const pendingHumanReview = isMisalignmentPendingReview(f);
 <Base title={`${f.verified ? "" : "[UNVERIFIED CLAIM] "}${f.id}: ${f.title}`} noindex={noindex}>
   <div class="record" data-record={f.id}>
     <header class="page-head record-head">
-      <p class="record-kicker"><span class="mono" data-finding-id>{f.id}</span> · <span data-finding-kicker>{KICKER[f.state] ?? "Finding record"}</span>{mis && originCopy && <> · <span class="misalignment-pill" data-misalignment-badge={originCopy.inferred ? "inferred" : "explicit"}>{originCopy.badge}</span></>} · <a href={`/ask/?target=${encodeURIComponent(f.id)}`} data-ask-about-finding>Ask swarm about this →</a></p>
+      <p class="record-kicker"><span class="mono" data-finding-id>{f.id}</span> · <span data-finding-kicker>{KICKER[f.state] ?? "Finding record"}</span>{mis && originCopy && <> · <span class="misalignment-pill" data-misalignment-badge={originCopy.inferred ? "inferred" : "explicit"}>{originCopy.badge}</span></>}</p>
       <h1><span class="verbatim">{f.title}</span></h1>
     </header>
 

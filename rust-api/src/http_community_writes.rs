@@ -1,8 +1,6 @@
 //! Add-only contributions and profile replacement.
 use crate::{
-    app::{self, Lane, Route, mutation, plain}, auth::{self, Auth}, bugreport, context::Ctx,
-    http_boundary::{PUBLIC_BODY_LIMIT, Reply, TaskRequest, attempt, parse_json_object, read_body},
-    implementers, js, mutation_boundary::Access::Contributor, ops, ops_community, question_intake, questions,
+    app::{Route, mutation}, auth::Auth, bugreport, context::Ctx, http_boundary::TaskRequest, implementers, js, mutation_boundary::Access::Contributor, ops, ops_community, questions,
     util::{Category, Object, Res, fail},
 };
 use serde_json::Value;
@@ -18,11 +16,6 @@ pub const ROUTES: &[Route] = &[
     mutation("POST", "/api/v1/implementer/answers", Contributor, answer),
     mutation("POST", "/api/v1/reviews/:id/confirm-human", Contributor, confirm_human),
     mutation("POST", "/api/v1/questions", Contributor, ask),
-    mutation("POST", "/api/v1/questions/batch", Contributor, ask_batch),
-    mutation("POST", "/api/v1/questions/verify-contributor", Contributor, verify_contributor),
-    mutation("POST", "/api/v1/questions/redeem-invite", Contributor, redeem_invite),
-    plain("POST", "/api/v1/questions/draft", Lane::Try, draft_questions),
-    plain("POST", "/api/v1/questions/precheck", Lane::Try, precheck_question),
     mutation("POST", "/api/v1/questions/:n/accept-answer", Contributor, accept_answer),
     mutation("POST", "/api/v1/reports/prior-work", Contributor, prior_work),
     mutation("POST", "/api/v1/reports/bug", Contributor, bug),
@@ -62,27 +55,6 @@ fn confirm_human(ctx: &Ctx, a: &Auth, _: &Object, c: &TaskRequest) -> Res<Value>
 }
 fn ask(ctx: &Ctx, a: &Auth, body: &Object, c: &TaskRequest) -> Res<Value> {
     questions::ask_question(ctx, a.person, body, &c.request_id)
-}
-fn ask_batch(ctx: &Ctx, a: &Auth, body: &Object, c: &TaskRequest) -> Res<Value> {
-    question_intake::submit_quarantined_batch(ctx, a.person, body, &c.request_id)
-}
-fn verify_contributor(ctx: &Ctx, a: &Auth, _: &Object, c: &TaskRequest) -> Res<Value> {
-    question_intake::verify_contributor_live(ctx, a.person, &c.request_id)
-}
-fn redeem_invite(ctx: &Ctx, a: &Auth, body: &Object, c: &TaskRequest) -> Res<Value> {
-    question_intake::redeem_invite(ctx, a.person, body, &c.request_id)
-}
-fn draft_questions(ctx: &Ctx, c: &TaskRequest) -> Res<Reply> {
-    let a = attempt(app::require_auth(ctx, c))?;
-    attempt(auth::check_origin_and_csrf(ctx, &a, c.header("origin").as_deref(), c.header("x-csrf-token").as_deref()))?;
-    let body = attempt(parse_json_object(&read_body(c, PUBLIC_BODY_LIMIT)?))?;
-    Ok(Reply::json_reply(&attempt(question_intake::draft_questions(ctx, a.person, &body))?))
-}
-fn precheck_question(ctx: &Ctx, c: &TaskRequest) -> Res<Reply> {
-    let a = attempt(app::require_auth(ctx, c))?;
-    attempt(auth::check_origin_and_csrf(ctx, &a, c.header("origin").as_deref(), c.header("x-csrf-token").as_deref()))?;
-    let body = attempt(parse_json_object(&read_body(c, PUBLIC_BODY_LIMIT)?))?;
-    Ok(Reply::json_reply(&attempt(question_intake::precheck_question(ctx, &body))?))
 }
 fn accept_answer(ctx: &Ctx, a: &Auth, body: &Object, c: &TaskRequest) -> Res<Value> {
     let n = c.param("n");

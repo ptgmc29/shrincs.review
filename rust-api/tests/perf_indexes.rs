@@ -20,10 +20,10 @@ fn explain(db: &Db, sql: &str) -> Vec<String> {
 
 #[test]
 fn v31_indexes_exist_and_query_plans_use_them() {
-    assert_eq!(MIGRATIONS.len(), 33);
+    assert_eq!(MIGRATIONS.len(), 32);
     let shared = open_db(None).unwrap();
     let db = Db::hold(&shared);
-    assert_eq!(db.count("SELECT version FROM schema_version", []).unwrap(), 33);
+    assert_eq!(db.count("SELECT version FROM schema_version", []).unwrap(), 32);
 
     let expected_indexes = [
         "leases_issued_at",

@@ -1043,11 +1043,6 @@ fn fast_ineligible(ctx: &Ctx, item: &IndexedOpenTask, k: &KnownCaller, caller: &
         {
             return Ok(Some("independence:flagged-cluster"));
         }
-        if s.ends_with("#question") && item.subject_authors.is_empty()
-            && let Some(why) = crate::question_intake::anonymous_question_block(ctx, &item.row.id, k.person.id, &k.clusters)?
-        {
-            return Ok(Some(why));
-        }
     }
     if k.preload.holds(&item.row.id)
         || (listed(ctx, "review_kinds", &item.row.kind)

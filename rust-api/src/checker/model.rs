@@ -179,26 +179,6 @@ pub struct PrizeClaimEntry {
     pub status: String,
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-#[serde(default)]
-pub struct WhitelistedAskerEntry {
-    pub id: i64,
-    pub login: String,
-    pub affiliation: Option<String>,
-    pub reason: String,
-    pub granted_by: String,
-    pub granted_at: String,
-    pub expires: String,
-}
-
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-#[serde(default)]
-pub struct BitcoinContributorEntry {
-    pub id: i64,
-    pub login: String,
-    pub repos: Vec<String>,
-}
-
 /// governance/*.yaml. A list TypeScript treats as optional is empty when the file is absent; `throughput` keeps the difference.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -222,10 +202,6 @@ pub struct GovernanceRoster {
     pub unranked: Vec<Value>,
     /// Weekly prize payout claim registry (governance/prize-claims.yaml).
     pub prize_claims: Vec<PrizeClaimEntry>,
-    /// Curated whitelisted question askers (governance/whitelisted-askers.yaml).
-    pub whitelisted_askers: Vec<WhitelistedAskerEntry>,
-    /// Known contributors to Bitcoin Core ecosystem repos (governance/bitcoin-contributors.yaml).
-    pub bitcoin_contributors: Vec<BitcoinContributorEntry>,
 }
 
 /// Normalize a declared agent model string to its model company / provider label.

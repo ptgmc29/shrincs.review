@@ -177,14 +177,9 @@ resource "aws_vpc_endpoint" "main_dynamodb" {
   tags = { Name = "${var.name_prefix}-dynamodb", "shrincs:role" = "network" }
 }
 
-# ---------------------------------------------------------------- runner VPC (no IGW, no NAT, no peering; gated by enable_runner_vpc)
-
-locals {
-  runner_vpc_count = var.enable_runner_vpc ? 1 : 0
-}
+# ---------------------------------------------------------------- runner VPC (no IGW, no NAT, no peering)
 
 resource "aws_vpc" "runners" {
-  count                = local.runner_vpc_count
   cidr_block           = var.runner_vpc_cidr
   enable_dns_support   = true
   enable_dns_hostnames = false
@@ -192,14 +187,13 @@ resource "aws_vpc" "runners" {
 }
 
 resource "aws_default_security_group" "runners" {
-  count  = local.runner_vpc_count
-  vpc_id = aws_vpc.runners[0].id
+  vpc_id = aws_vpc.runners.id
   tags   = { Name = "shrincs-runners-default-unused", "shrincs:role" = "runner-network" }
 }
 
 resource "aws_subnet" "runner" {
-  count                   = var.enable_runner_vpc ? length(var.runner_subnet_cidrs) : 0
-  vpc_id                  = aws_vpc.runners[0].id
+  count                   = length(var.runner_subnet_cidrs)
+  vpc_id                  = aws_vpc.runners.id
   cidr_block              = var.runner_subnet_cidrs[count.index]
   availability_zone       = var.azs[count.index]
   map_public_ip_on_launch = false
@@ -208,23 +202,21 @@ resource "aws_subnet" "runner" {
 
 # Only the implicit `local` route plus the S3 gateway endpoint route. No 0.0.0.0/0 route exists.
 resource "aws_route_table" "runners" {
-  count  = local.runner_vpc_count
-  vpc_id = aws_vpc.runners[0].id
+  vpc_id = aws_vpc.runners.id
   tags   = { Name = "shrincs-runners", "shrincs:role" = "runner-network" }
 }
 
 resource "aws_route_table_association" "runner" {
   count          = length(aws_subnet.runner)
   subnet_id      = aws_subnet.runner[count.index].id
-  route_table_id = aws_route_table.runners[0].id
+  route_table_id = aws_route_table.runners.id
 }
 
 resource "aws_vpc_endpoint" "runner_s3" {
-  count             = local.runner_vpc_count
-  vpc_id            = aws_vpc.runners[0].id
+  vpc_id            = aws_vpc.runners.id
   service_name      = "com.amazonaws.${var.region}.s3"
   vpc_endpoint_type = "Gateway"
-  route_table_ids   = [aws_route_table.runners[0].id]
+  route_table_ids   = [aws_route_table.runners.id]
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [
@@ -255,28 +247,24 @@ resource "aws_vpc_endpoint" "runner_s3" {
 # ---------------------------------------------------------------- Route 53 Resolver DNS Firewall (runner VPC)
 
 resource "aws_route53_resolver_firewall_domain_list" "runner_allow" {
-  count   = local.runner_vpc_count
   name    = "${var.name_prefix}-runner-allow"
   domains = local.runner_allowed_fqdns
 }
 
 resource "aws_route53_resolver_firewall_domain_list" "runner_block_all" {
-  count   = local.runner_vpc_count
   name    = "${var.name_prefix}-runner-block-all"
   domains = ["*."]
 }
 
 resource "aws_route53_resolver_firewall_rule_group" "runner" {
-  count = local.runner_vpc_count
-  name  = "${var.name_prefix}-runner"
+  name = "${var.name_prefix}-runner"
 }
 
 resource "aws_route53_resolver_firewall_rule" "allow_buckets" {
-  count                   = local.runner_vpc_count
   name                    = "allow-project-buckets"
   action                  = "ALLOW"
-  firewall_domain_list_id = aws_route53_resolver_firewall_domain_list.runner_allow[0].id
-  firewall_rule_group_id  = aws_route53_resolver_firewall_rule_group.runner[0].id
+  firewall_domain_list_id = aws_route53_resolver_firewall_domain_list.runner_allow.id
+  firewall_rule_group_id  = aws_route53_resolver_firewall_rule_group.runner.id
   priority                = 100
   # S3 regional names answer with a CNAME chain (<bucket>.s3.us-east-1.amazonaws.com -> s3-r-w.us-east-1.amazonaws.com).
   # With the default INSPECT_REDIRECTION_DOMAIN the chain target is evaluated again and hits block-all, so runners could
@@ -286,26 +274,23 @@ resource "aws_route53_resolver_firewall_rule" "allow_buckets" {
 }
 
 resource "aws_route53_resolver_firewall_rule" "block_everything_else" {
-  count                   = local.runner_vpc_count
   name                    = "block-all-other-names"
   action                  = "BLOCK"
   block_response          = "NXDOMAIN"
-  firewall_domain_list_id = aws_route53_resolver_firewall_domain_list.runner_block_all[0].id
-  firewall_rule_group_id  = aws_route53_resolver_firewall_rule_group.runner[0].id
+  firewall_domain_list_id = aws_route53_resolver_firewall_domain_list.runner_block_all.id
+  firewall_rule_group_id  = aws_route53_resolver_firewall_rule_group.runner.id
   priority                = 200
 }
 
 resource "aws_route53_resolver_firewall_rule_group_association" "runner" {
-  count                  = local.runner_vpc_count
   name                   = "${var.name_prefix}-runner"
-  firewall_rule_group_id = aws_route53_resolver_firewall_rule_group.runner[0].id
-  vpc_id                 = aws_vpc.runners[0].id
+  firewall_rule_group_id = aws_route53_resolver_firewall_rule_group.runner.id
+  vpc_id                 = aws_vpc.runners.id
   priority               = 101
 }
 
 # Fail closed: if DNS Firewall is impaired, queries are blocked rather than allowed.
 resource "aws_route53_resolver_firewall_config" "runner" {
-  count              = local.runner_vpc_count
-  resource_id        = aws_vpc.runners[0].id
+  resource_id        = aws_vpc.runners.id
   firewall_fail_open = "DISABLED"
 }

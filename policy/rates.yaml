@@ -1,4 +1,4 @@
-version: rates-15
+version: rates-14
 public_reads_per_minute: 120
 public_burst: 30
 contributor_mutations_per_minute: 30
@@ -75,28 +75,4 @@ mcp_anonymous_work_idle_seconds: 300
 # queue_per_person_per_day caps what one person sends to the queue per UTC day; queue_max_pending caps how many wait
 # in total (further ones are refused until the queue is worked). Implementers and maintainers have no daily cap and
 # never wait in the queue.
-questions: { auto_task: true, auto_tasks_per_person_per_day: 25, auto_task_slots: 2, priority: 92, review_tiers: [T0], queue_per_person_per_day: 10, queue_max_pending: 500, pre_publication_quarantine: true }
-# rates-15 (owner decision 2026-12-31): pre-publication question quarantine & two-lane anti-redirection pipeline.
-# Nothing submitted via Web Studio, shr_ask_ tokens, REST POST /api/v1/questions, or MCP ask_question is made public
-# or opens a task until reviewed; Lane 1 (whitelisted developers & Bitcoin Core ecosystem contributors) gets high-volume
-# interactive Bedrock sharpening & batch tee-up (250/day, priority 95, 3 slots), while Lane 2 (unapproved accounts)
-# submits plain text at lower priority (priority 70, 2 slots, zero Bedrock drafting).
-question_intake:
-  enabled: true
-  require_human_approval: true
-  trusted_drafts_per_person_per_day: 250
-  trusted_draft_daily_cap_usd: 25
-  trusted_submissions_per_person_per_day: 250
-  trusted_max_pending: 2500
-  trusted_review_priority: 100
-  trusted_task_priority: 95
-  trusted_task_slots: 3
-  trusted_max_active_tasks_per_asker: 6
-  trusted_max_window_share: 0.20
-  community_submissions_per_person_per_day: 5
-  community_max_pending: 300
-  community_review_priority: 30
-  community_task_priority: 70
-  community_task_slots: 2
-  community_max_active_tasks_per_asker: 1
-  community_max_window_share: 0.05
+questions: { auto_task: true, auto_tasks_per_person_per_day: 25, auto_task_slots: 2, priority: 92, review_tiers: [T0], queue_per_person_per_day: 10, queue_max_pending: 500 }

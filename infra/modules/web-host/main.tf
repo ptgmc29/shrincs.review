@@ -890,7 +890,7 @@ resource "aws_wafv2_web_acl" "site" {
                 }
                 statement {
                   regex_match_statement {
-                    regex_string = "^/api/v1/(?:mcp|reports/[a-z-]+|questions(?:/(?:batch|draft|precheck))?|admin/questions/intake/review|leases/LSE-[0-9]+/(?:notes|release))$"
+                    regex_string = "^/api/v1/(?:mcp|reports/[a-z-]+|questions|leases/LSE-[0-9]+/(?:notes|release))$"
                     field_to_match {
                       uri_path {}
                     }
@@ -956,7 +956,7 @@ resource "aws_wafv2_web_acl" "site" {
                 }
                 statement {
                   regex_match_statement {
-                    regex_string = "^/api/v1/(?:mcp|reports/[a-z-]+|questions(?:/(?:batch|draft|precheck))?|admin/questions/intake/review|leases/LSE-[0-9]+/(?:notes|release))$"
+                    regex_string = "^/api/v1/(?:mcp|reports/[a-z-]+|questions|leases/LSE-[0-9]+/(?:notes|release))$"
                     field_to_match {
                       uri_path {}
                     }

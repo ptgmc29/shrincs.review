@@ -92,7 +92,7 @@ fn queued_today(ctx: &Ctx, person: i64) -> Res<i64> {
     )
 }
 
-pub(crate) fn targets_of(v: Option<&Value>) -> Res<Vec<String>> {
+fn targets_of(v: Option<&Value>) -> Res<Vec<String>> {
     let Some(v) = v.filter(|v| !v.is_null()) else { return Ok(vec![]) };
     // `^[A-Z]{3,5}-[A-Za-z0-9.-]{1,120}$`
     let is_target = |t: &String| t.split_once('-').is_some_and(|(p, n)| {
@@ -106,7 +106,7 @@ pub(crate) fn targets_of(v: Option<&Value>) -> Res<Vec<String>> {
 
 /// Reject question targets absent from the merged `RepoContent` index (#223131) so intake never spawns a task whose
 /// deliverables are trapped between `link.dangling` and `record.target-mismatch`.
-pub(crate) fn check_question_targets_exist(ctx: &Ctx, targets: &[String], src: Option<&SourcingLease>) -> Res {
+fn check_question_targets_exist(ctx: &Ctx, targets: &[String], src: Option<&SourcingLease>) -> Res {
     if targets.is_empty() {
         return Ok(());
     }
@@ -301,10 +301,6 @@ fn seconds_to_next_utc_day(now: i64) -> f64 {
 /// identifiers, is checked against all existing work (not only open questions), does not count toward the caller's
 /// daily limit, and counts toward the batch (`dispatch.replenish.questions_per_task`), which ends the lease when full.
 pub fn ask_question(ctx: &Ctx, person: i64, body: &Object, request_id: &str) -> Res<Value> {
-    let lease_val = body.get("lease").filter(|l| !l.is_null());
-    if lease_val.is_none() && crate::question_intake::intake_policy(ctx).pre_publication_quarantine {
-        return crate::question_intake::submit_quarantined_question(ctx, person, body, request_id);
-    }
     let asker = require_asker(ctx, person, request_id)?;
     if let Some(unknown) = body.keys().find(|k| !FIELDS.contains(&k.as_str())) {
         return invalid(format!("unknown field {unknown}: send title, question, why (optional), targets (optional), lease (only under a question-sourcing lease)"));
@@ -445,29 +441,13 @@ impl crate::db::FromRow for QuestionListRow {
 fn question_projection(ctx: &Ctx, r: &EntryRow, login: Option<String>, task: Option<(String, Loose)>, boundary: &str) -> Value {
     let (title, question) = split(&r.body);
     let state = task.as_ref().map(|t| t.0.as_str());
-    let anon = r.author <= 0;
-    let env_author = (!anon).then_some(r.author);
-    let env = |text: &str| envelope(ctx, text, &r.id, env_author, Some(boundary));
+    let env = |text: &str| envelope(ctx, text, &r.id, Some(r.author), Some(boundary));
     let targets: Vec<&str> = r.link.as_deref().filter(|l| !l.is_empty()).map(|l| l.split(',').collect()).unwrap_or_default();
-    let mut out = json!({
-        "id": r.id,
-        "label": QUESTION_LABEL,
-        "asker": if anon { Value::Null } else { json!(r.author) },
-        "asker_login": if anon { Some("Anonymous contributor".to_owned()) } else { login },
-        "at": r.at,
-        "targets": targets,
-        "task": r.round_task,
-        "task_state": state,
-        "state": if closed(state) { "closed" } else { "open" },
-        "priority": task.as_ref().map(|t| t.1.to_json()),
-        "title": env(title),
-        "question": env(question),
+    json!({
+        "id": r.id, "label": QUESTION_LABEL, "asker": r.author, "asker_login": login, "at": r.at, "targets": targets, "task": r.round_task, "task_state": state,
+        "state": if closed(state) { "closed" } else { "open" }, "priority": task.as_ref().map(|t| t.1.to_json()), "title": env(title), "question": env(question),
         "why": r.why.as_deref().map(env),
-    });
-    if anon {
-        out["anonymous"] = true.into();
-    }
-    out
+    })
 }
 
 /// A question as the list shows it. `boundary`: None draws one.
@@ -708,9 +688,6 @@ crate::row! {
 /// counts, and the most recent decisions. A rejected question's text is not repeated here; it stays in the audit log.
 /// `boundary`: None draws one.
 pub fn queue_view(ctx: &Ctx, boundary: Option<&str>) -> Res<Value> {
-    if crate::question_intake::intake_policy(ctx).pre_publication_quarantine {
-        return crate::question_intake::public_quarantine_queue_view(ctx);
-    }
     let boundary = boundary.map_or_else(|| new_boundary(ctx), str::to_owned);
     let waiting = ctx.db.all::<EntryRow>(
         "SELECT e.* FROM implementer_entries e JOIN question_reviews r ON r.question = e.id WHERE r.decision = 'pending' ORDER BY r.queued_at, e.id", [],

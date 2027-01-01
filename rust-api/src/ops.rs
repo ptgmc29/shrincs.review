@@ -161,11 +161,6 @@ pub fn me(ctx: &Ctx, person: i64, request_id: &str) -> Res<Value> {
     if let Value::Object(rest) = rest {
         out.extend(rest);
     }
-    if crate::question_intake::intake_policy(ctx).pre_publication_quarantine
-        && let Ok(qs) = crate::question_intake::standing_of(ctx, p.id)
-    {
-        out.insert("question_standing".into(), json!(qs));
-    }
     let mut result: Value = out.into();
     crate::leases::attach_prize_claim_notice(ctx, p.id, &mut result);
     Ok(result)
@@ -388,14 +383,9 @@ pub fn approve_runner(ctx: &Ctx, person: i64, pr: f64, body: &Object, request_id
     })
 }
 
-const LEGACY_CONTROL_ACTIONS: [&str; 16] = [
+const CONTROL_ACTIONS: [&str; 16] = [
     "pause", "resume", "mode", "cap", "uncap", "redact", "flag-cluster", "unflag-cluster", "suspend", "unsuspend", "reimport", "throughput", "clear-lease-penalty",
     "implementer-reserve", "verify-fixed", "question-review",
-];
-
-const CONTROL_ACTIONS: [&str; 19] = [
-    "pause", "resume", "mode", "cap", "uncap", "redact", "flag-cluster", "unflag-cluster", "suspend", "unsuspend", "reimport", "throughput", "clear-lease-penalty",
-    "implementer-reserve", "asker-reserve", "asker-invite", "verify-fixed", "question-review", "question-intake-review",
 ];
 
 /// Who runs a control action: a signed-in maintainer over HTTP, or an operator actor name such as `operator:ssm` (host CLI, ADR 0030).
@@ -420,12 +410,7 @@ pub fn control(ctx: &Ctx, actor: ControlActor, body: &Object, request_id: &str) 
     }
     let reason = reason_of(body)?;
     let Some(action) = body.get("action").and_then(Value::as_str).filter(|a| CONTROL_ACTIONS.contains(a)) else {
-        let listed: &[&str] = if crate::question_intake::intake_policy(ctx).pre_publication_quarantine {
-            &CONTROL_ACTIONS
-        } else {
-            &LEGACY_CONTROL_ACTIONS
-        };
-        return invalid(format!("action must be one of {}", listed.join(",")));
+        return invalid(format!("action must be one of {}", CONTROL_ACTIONS.join(",")));
     };
     let by = match actor { ControlActor::Person(id) => format!("u{id}"), ControlActor::Operator(name) => name.to_owned() };
     let maintainer = || {
@@ -445,12 +430,9 @@ pub fn control(ctx: &Ctx, actor: ControlActor, body: &Object, request_id: &str) 
         "reimport" => Ok(with_action(json!(ctx.replacing(|ctx| import_repo(ctx, request_id, &by, None, true))?))),
         // Private: stored in the API database and the operator audit only; never in the public log (ADR 0025).
         "implementer-reserve" => reserve(ctx, &by, body, &reason, request_id),
-        "asker-reserve" => crate::question_intake::reserve_asker(ctx, &by, body, &reason, request_id),
-        "asker-invite" => crate::question_intake::create_asker_invite(ctx, &by, body, &reason, request_id),
         "verify-fixed" => verify_fixed(ctx, maintainer()?, body, &reason, request_id),
         // ADR 0041: approve or reject questions waiting in the review queue. Same rule for the acting maintainer.
         "question-review" => Ok(with_action(review_questions(ctx, maintainer()?, body, request_id)?)),
-        "question-intake-review" => Ok(with_action(crate::question_intake::admin_review_intake(ctx, maintainer()?, body, request_id)?)),
         _ => ctx.db.tx(|| change_control(ctx, &Change { action, body, by: &by, reason: &reason, request_id, now: ctx.now_iso() }).map(with_action)),
     }
 }
@@ -637,16 +619,10 @@ pub fn operator_control(ctx: &Ctx, actor: &str, body: &Object, request_id: &str)
 
 /// The controls listing behind GET /api/v1/admin/controls (and `hostctl controls`). Private data: never public.
 pub fn list_controls(ctx: &Ctx) -> Res<Value> {
-    let mut out = json!({
+    Ok(json!({
         "controls": ctx.db.all::<Value>("SELECT * FROM controls ORDER BY scope", [])?, "implementer_reservations": reservations(ctx)?,
         "implementer_roster_pending": pending_roster(ctx)?, "operator_audit": operator_audit_entries(ctx)?,
-    });
-    if crate::question_intake::intake_policy(ctx).pre_publication_quarantine
-        && let Value::Object(ref mut o) = out
-    {
-        o.insert("asker_reservations".into(), json!(crate::question_intake::list_asker_reservations(ctx)?));
-    }
-    Ok(out)
+    }))
 }
 
 // ---- internal (HMAC) ---------------------------------------------------------------------------------

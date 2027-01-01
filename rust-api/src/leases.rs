@@ -1256,11 +1256,6 @@ pub fn ineligible_with_agent(
         if in_cluster() {
             return no("independence:flagged-cluster");
         }
-        if subject.ends_with("#question") && authors.is_empty()
-            && let Some(why) = crate::question_intake::anonymous_question_block(ctx, &t.id, p.id, &pre.clusters)?
-        {
-            return no(why);
-        }
     }
     // 3-Lab Implementer Symposium: enforce hard primary model-family uniqueness across parallel `#focus` lab slots
     // for the first 4 hours since `available_at` (after which the constraint relaxes so prompts never deadlock).

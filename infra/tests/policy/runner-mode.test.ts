@@ -154,13 +154,4 @@ describe("runner DNS Firewall follows the S3 CNAME chain only for allowed names"
     expect(block(net, "aws_route53_resolver_firewall_domain_list", "runner_allow")).toMatch(/domains = local\.runner_allowed_fqdns/);
     expect(code(net)).toMatch(/runner_allowed_fqdns = \[for b in var\.runner_bucket_names : "\$\{b\}\.s3\.\$\{var\.region\}\.amazonaws\.com\."\]/);
   });
-  it("gates the standalone 10.43.0.0/16 runner VPC behind enable_runner_vpc = var.enable_runner_fleet", () => {
-    const v = variable("modules/network/variables.tf", "enable_runner_vpc");
-    expect(v).toMatch(/default\s*=\s*false/);
-    expect(moduleBody("network")).toMatch(/\n\s+enable_runner_vpc\s+= var\.enable_runner_fleet\n/);
-    expect(code(net)).toMatch(/runner_vpc_count = var\.enable_runner_vpc \? 1 : 0/);
-    expect(block(net, "aws_vpc", "runners")).toMatch(/count\s+= local\.runner_vpc_count/);
-    expect(block(net, "aws_subnet", "runner")).toMatch(/count\s+= var\.enable_runner_vpc \? length\(var\.runner_subnet_cidrs\) : 0/);
-    expect(block(net, "aws_vpc_endpoint", "runner_s3")).toMatch(/count\s+= local\.runner_vpc_count/);
-  });
 });

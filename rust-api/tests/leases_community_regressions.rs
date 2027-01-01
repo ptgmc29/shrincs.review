@@ -1044,7 +1044,7 @@ fn non_sourcing_ask_question_dedups_against_repo_work_and_closed_questions() {
         other => panic!("unexpected error: {other:?}"),
     }
 
-    // A genuinely novel non-sourcing question still succeeds (entering pre-publication quarantine under rates-15).
+    // A genuinely novel non-sourcing question still succeeds.
     let ok = ask_question(
         &ctx,
         95,
@@ -1055,6 +1055,5 @@ fn non_sourcing_ask_question_dedups_against_repo_work_and_closed_questions() {
         "req-ask-novel",
     )
     .unwrap();
-    assert_eq!(ok["state"], "pending-review");
-    assert_eq!(ok["public"], false);
+    assert_eq!(ok["state"], "open");
 }

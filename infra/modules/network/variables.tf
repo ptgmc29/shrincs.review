@@ -51,12 +51,6 @@ variable "bake_subnet_cidr" {
   default     = "10.42.20.0/24"
 }
 
-variable "enable_runner_vpc" {
-  description = "Provision the standalone 10.43.0.0/16 airgapped runner VPC. Defaults to false while enable_runner_fleet = false so single-region VPC count stays consolidated."
-  type        = bool
-  default     = false
-}
-
 variable "runner_vpc_cidr" {
   description = "Separate runner VPC shrincs-runners: no IGW, no NAT, no peering (03 §2.3 B, §3.1)."
   type        = string

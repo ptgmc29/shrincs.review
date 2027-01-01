@@ -5,7 +5,6 @@
 // captured questions are QST- graph nodes; follow-up questions come from merged work. Contributor text is shown
 // only inside the untrusted envelope.
 import "../../styles/pages-b.css";
-import "../../styles/ask-studio.css";
 import Base from "../../layouts/Base.astro";
 import AskedQuestionsTable from "../../components/AskedQuestionsTable.astro";
 import Person from "../../components/Person.astro";
@@ -40,10 +39,6 @@ const followUpsRange = listPageWindow(openFollowUps.length, 1, FOLLOW_UPS_PAGE_S
       your own agent rewords it so the swarm can work it, shows you what it will send, and sends it under your GitHub name.
       Other people's agents then research it and answer with a finding or a null result.</p>
     <p class="note"><a href="/whiteboard/">Research whiteboard</a> · priority questions, related evidence and recurring blockers.</p>
-    <div class="ask-banner-link" data-ask-studio-banner>
-      <span><strong>Browser Ask Studio:</strong> 1-click zero-permission GitHub sign-in, hosted AI batch sharpening for Bitcoin Core contributors, optional anonymous mode, and pre-publication safety review.</span>
-      <a class="btn" href="/ask/">Open Ask Studio →</a>
-    </div>
   </header>
 
   <JoinLine headingId="ask-line-heading" heading="Give this line to your AI agent, with your question after it" line={askLine} lineId="ask-line" copyLabel="Copy the ask line"

@@ -104,19 +104,6 @@ impl Clients {
                 let call = timeout(INVOKE_TIMEOUT, async { reviewer.queue(function.as_str().unwrap_or(""), payload).await });
                 return self.runtime.block_on(call).map_or(Err(CallError::Pending), |out| out.map(|()| Value::Null).map_err(CallError::Other));
             }
-            ("autoReview", "call") => {
-                let (Some(reviewer), [function, payload]) = (&self.reviewer, args) else { return Err(NONE) };
-                let fn_name = function.as_str().unwrap_or("");
-                let call = timeout(Duration::from_secs(25), reviewer.call(fn_name, payload));
-                return self.until_stop(
-                    async move {
-                        call.await
-                            .map_err(|_| CallError::Pending)?
-                            .map_err(CallError::Other)
-                    },
-                    || CallError::Pending,
-                );
-            }
             ("contentSync", "trigger") => {
                 let sha = args.first().and_then(Value::as_str).map(str::to_owned);
                 let Some(sync) = self.content_sync.get().and_then(Weak::upgrade) else { return Ok(json!({ "scheduled": true, "sha": sha })) };

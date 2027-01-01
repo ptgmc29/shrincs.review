@@ -93,7 +93,6 @@ describe("navigation table", () => {
   it("sends each drill-down to its section", () => {
     const cases: Record<string, string> = {
       "/findings/FND-000001/": "findings", "/findings/state/intake/": "findings", "/questions/": "findings", "/questions/QST-000001/": "findings",
-      "/ask/": "findings", "/questions/triage/": "findings",
       "/leads/": "findings", "/leads/LEAD-000001/": "findings", "/graveyard/": "findings",
       "/errata/": "findings", "/errata/PIN-R0-bip/": "findings", "/implementers/": "findings",
       "/atlas/core-protocol/": "atlas", "/atlas/core-consensus/": "atlas", "/atlas/core-node/": "atlas", "/atlas/auxiliary-apps/": "atlas", "/atlas/topic/fors-tree/": "atlas",

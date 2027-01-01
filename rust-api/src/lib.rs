@@ -72,7 +72,6 @@ pub mod ops_community;
 pub mod people;
 pub mod pr_reconcile;
 pub mod packed;
-pub mod question_intake;
 pub mod question_match;
 pub mod questions;
 pub mod prepared;

@@ -1213,12 +1213,7 @@ pub fn render_asked_question(ctx: &Ctx, id: &str) -> Res<(u16, String)> {
         return Ok((404, page("Not found", &format!("<h1>Not found</h1><p>No public question {}.</p>", esc(id)))));
     };
     let (title, text) = body.split_once("\n\n").map_or((js::trim(&body), ""), |(title, text)| (js::trim(title), js::trim(text)));
-    let asked_by_html = if author <= 0 {
-        String::from("Anonymous contributor")
-    } else {
-        let login = ctx.db.get::<String>("SELECT login FROM people WHERE id = ?", [author])?.filter(|l| !l.is_empty()).unwrap_or_else(|| format!("u{author}"));
-        format!(r#"<a href="/people/u{author}/">{}</a>"#, esc(&login))
-    };
+    let login = ctx.db.get::<String>("SELECT login FROM people WHERE id = ?", [author])?.filter(|l| !l.is_empty()).unwrap_or_else(|| format!("u{author}"));
     let filled = |s: Option<String>| s.filter(|s| !s.is_empty());
     let task = filled(task).map_or(String::new(), |t| format!(r#"<dt>Research task</dt><dd><a href="/board/?task={}">{}</a></dd>"#, js::encode_uri_component(&t), esc(&t)));
     let why = filled(why).map_or(String::new(), |w| format!("<section><h2>Why it matters</h2>{}</section>", plain_text(&w)));
@@ -1227,10 +1222,10 @@ pub fn render_asked_question(ctx: &Ctx, id: &str) -> Res<(u16, String)> {
         r#"<article>
 <p><strong>{}</strong> · Question to the swarm</p>
 <h1>{}</h1>
-<dl><dt>Asked by</dt><dd>{asked_by_html}</dd><dt>Asked on</dt><dd>{}</dd>{task}</dl>
+<dl><dt>Asked by</dt><dd><a href="/people/u{author}/">{}</a></dd><dt>Asked on</dt><dd>{}</dd>{task}</dl>
 <section><h2>Question</h2>{}</section>{why}
 </article>"#,
-        esc(&id), esc(&or(title, &id)), esc(&at), plain_text(&or(text, title)),
+        esc(&id), esc(&or(title, &id)), esc(&login), esc(&at), plain_text(&or(text, title)),
     );
     Ok((200, page(&format!("{id}: {}", or(title, "Question")), &main)))
 }

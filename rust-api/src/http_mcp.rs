@@ -135,11 +135,7 @@ fn mcp(ctx: &Ctx, c: &TaskRequest) -> Res<Reply> {
     } else {
         None
     };
-    let caller = McpAuth {
-        person: auth.as_ref().filter(|a| a.session.role != "orchestrator").map(|a| a.person),
-        ask_only: auth.as_ref().is_some_and(|a| a.session.channel == crate::auth::ASK_ONLY_CHANNEL),
-        request_id: c.request_id.clone(),
-    };
+    let caller = McpAuth { person: auth.as_ref().filter(|a| a.session.role != "orchestrator").map(|a| a.person), request_id: c.request_id.clone() };
     let reply = handle_mcp(ctx, c, &parsed, &caller);
     drop(_work_guard);
     Ok(reply?.header("cache-control", "no-store"))

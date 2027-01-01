@@ -12,7 +12,6 @@ pub const ROUTES: &[Route] = &[
     plain("POST", "/api/v1/auth/device/poll", Lane::Try, poll),
     plain("POST", "/api/v1/auth/refresh", Lane::Write, refresh),
     mutation("POST", "/api/v1/auth/recheck-tier", Access::Contributor, recheck),
-    mutation("POST", "/api/v1/auth/ask-tokens", Access::Contributor, mint_ask_token),
     plain("DELETE", "/api/v1/auth/sessions/:id", Lane::Write, revoke_http),
     plain("DELETE", "/auth/sessions/:id", Lane::Write, revoke_http),
     plain("GET", "/auth/github/login", Lane::Write, login),
@@ -99,10 +98,6 @@ fn recheck(ctx: &Ctx, a: &Auth, _: &Object, c: &TaskRequest) -> Res<Value> {
     auth::recheck_tier(ctx, a.person, &c.request_id)
 }
 
-fn mint_ask_token(ctx: &Ctx, a: &Auth, body: &Object, c: &TaskRequest) -> Res<Value> {
-    crate::question_intake::mint_scoped_ask_token(ctx, a.person, body, &c.request_id)
-}
-
 const CLEAR_SESSION_COOKIE: &str = "__Host-shrincs_session=; Max-Age=0; Path=/; Secure; HttpOnly; SameSite=Lax";
 const CLEAR_CSRF_COOKIE: &str = "__Host-shrincs_csrf=; Max-Age=0; Path=/; Secure; SameSite=Lax";
 /// Upper bound on concurrent live OAuth state entries in `meta` to bound storage and prune work.
@@ -148,25 +143,21 @@ fn sanitize_return_to(raw: Option<&str>) -> Option<String> {
     ok.then(|| raw.to_owned())
 }
 
-/// A stored state: `(at, return_to, intent)`.
-fn parse_stored_oauth_state(raw: &str) -> (String, Option<String>, Option<String>) {
+/// A stored state: `(at, return_to)`.
+fn parse_stored_oauth_state(raw: &str) -> (String, Option<String>) {
     if raw.starts_with('{') && let Some(v) = js::parse(raw) && let Some(at) = v.get("at").and_then(Value::as_str) {
-        let intent = v.get("intent").and_then(Value::as_str).filter(|i| *i == "ask").map(str::to_owned);
-        return (at.to_owned(), sanitize_return_to(v.get("return_to").and_then(Value::as_str)), intent);
+        return (at.to_owned(), sanitize_return_to(v.get("return_to").and_then(Value::as_str)));
     }
-    (raw.to_owned(), None, None)
+    (raw.to_owned(), None)
 }
 
 fn login(ctx: &Ctx, c: &TaskRequest) -> Res<Reply> {
     limit_oauth_start(ctx, c)?;
     let state = ctx.random_token(18);
     let (now, cutoff) = (ctx.now_iso(), iso(ctx.now() - 10 * MIN));
-    let return_to = sanitize_return_to(c.query("return_to"));
-    let intent = c.query("intent").filter(|i| *i == "ask");
-    let stored = match (return_to, intent) {
-        (None, None) => now,
-        (Some(to), None) => js::stringify(&json!({ "at": now, "return_to": to })),
-        (to, Some(int)) => js::stringify(&json!({ "at": now, "return_to": to, "intent": int })),
+    let stored = match sanitize_return_to(c.query("return_to")) {
+        Some(to) => js::stringify(&json!({ "at": now, "return_to": to })),
+        None => now,
     };
     ctx.db.tx(|| {
         // Indexed range scan on PRIMARY KEY `meta(key)` (`:` = 0x3a, `;` = 0x3b) instead of full-table LIKE scan.
@@ -176,7 +167,7 @@ fn login(ctx: &Ctx, c: &TaskRequest) -> Res<Reply> {
         )?;
         let mut live = 0usize;
         for (key, value) in rows {
-            let (at, _, _) = parse_stored_oauth_state(&value);
+            let (at, _) = parse_stored_oauth_state(&value);
             if js::parse_date(&at).is_none() || at < cutoff {
                 ctx.db.run("DELETE FROM meta WHERE key = ?", [key])?;
             } else {
@@ -200,20 +191,14 @@ fn callback(ctx: &Ctx, c: &TaskRequest) -> Res<Reply> {
     let key = format!("oauth-state:{}", sha256(state));
     let stored = ctx.db.get_meta(&key)?.map(|v| parse_stored_oauth_state(&v));
     let known = !state.is_empty() && auth::cookie(c.header("cookie").as_deref(), "__Host-shrincs_oauth").is_some_and(|known| safe_equal(&known, state));
-    let Some((_, return_to, intent)) = stored.filter(|(at, _, _)| known && js::parse_date(at).is_some_and(|at| ctx.now() - at <= 10 * MIN)) else {
+    let Some((_, return_to)) = stored.filter(|(at, _)| known && js::parse_date(at).is_some_and(|at| ctx.now() - at <= 10 * MIN)) else {
         return fail(Category::Unauthenticated, "oauth-state-invalid");
     };
     ctx.db.run("DELETE FROM meta WHERE key = ?", [&key])?;
     let Some(token) = github::exchange_web_code(ctx, c.query("code").unwrap_or(""))? else { return fail(Category::Unauthenticated, "oauth-code-invalid") };
-    let ask_intent = intent.as_deref() == Some("ask");
-    let r = if ask_intent {
-        auth::sign_in_minimal(ctx, &token, "browser", &c.request_id)?
-    } else {
-        let out = auth::sign_in(ctx, &token, "browser", &c.request_id, None)?;
-        let person = out["person"]["id"].as_i64();
-        ctx.db.run("INSERT INTO signin_addresses (addr_hash, person, at) VALUES (?, ?, ?)", params![app::addr_key(ctx, c), person, ctx.now_iso()])?;
-        out
-    };
+    let r = auth::sign_in(ctx, &token, "browser", &c.request_id, None)?;
+    let person = r["person"]["id"].as_i64();
+    ctx.db.run("INSERT INTO signin_addresses (addr_hash, person, at) VALUES (?, ?, ?)", params![app::addr_key(ctx, c), person, ctx.now_iso()])?;
     let text = |k: &str| r.get(k).and_then(Value::as_str).unwrap_or("").to_owned();
     let cookies = |reply: Reply| {
         reply.append("set-cookie", format!("__Host-shrincs_session={}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=86400", text("access_token")))
